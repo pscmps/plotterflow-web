@@ -276,10 +276,19 @@
     return Math.max(.05, Math.max(c.widthMm / rect.width, c.heightMm / rect.height) * 1.5);
   }
 
+  // Rθアームなど、届く範囲が決まっている送り先では、その範囲を薄く重ねる（G-codeには入らない）。
+  function reachAreaMarkup() {
+    const area = typeof window !== "undefined" ? window.PlotterFlow?.reachCanvasArea?.() : null, hint = $d("#drawingReachHint");
+    if (hint) { hint.hidden = !area; if (area) hint.textContent = `薄い緑の範囲がアームの届く範囲です（${area.label}）。この中に描いてください。はみ出すとG-codeに変換できません。緑の点がアームの旋回中心です。`; }
+    if (!area) return "";
+    const c = editor.document.canvas, mark = Math.max(c.widthMm, c.heightMm) * 0.012;
+    return `<path class="drawing-reach-area" d="M${area.points.map(p => `${fmt(p.x)},${fmt(p.y)}`).join("L")}Z" fill="#2e9d6a" fill-opacity="0.14" stroke="#2e9d6a" stroke-opacity="0.6" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" pointer-events="none"/>` +
+      `<circle class="drawing-reach-pivot" cx="${fmt(area.pivot.x)}" cy="${fmt(area.pivot.y)}" r="${fmt(mark)}" fill="#2e9d6a" fill-opacity="0.5" pointer-events="none"/>`;
+  }
   function renderDrawing() {
     const svg = $d("#drawingCanvas"), c = editor.document.canvas;
     svg.setAttribute("viewBox", `0 0 ${c.widthMm} ${c.heightMm}`);
-    svg.innerHTML = editor.document.objects.map((object, index) => objectMarkup(object, index === editor.selected)).join("");
+    svg.innerHTML = reachAreaMarkup() + editor.document.objects.map((object, index) => objectMarkup(object, index === editor.selected)).join("");
     if (editor.gesture?.draft) svg.insertAdjacentHTML("beforeend", objectMarkup(editor.gesture.draft, false));
     if (editor.selected >= 0 && editor.document.objects[editor.selected]) {
       const selectedObject=editor.document.objects[editor.selected],b = objectBounds(selectedObject), pad = Math.max(c.widthMm, c.heightMm) * .008;
@@ -445,14 +454,15 @@
   function changeCanvasSize() {
     const width = clamp(+$d("#drawingWidth").value || 30, 1, 2000), height = clamp(+$d("#drawingHeight").value || 30, 1, 2000);
     if (width === editor.document.canvas.widthMm && height === editor.document.canvas.heightMm) return;
-    editor.document.canvas = { widthMm: width, heightMm: height }; editor.selected = -1; syncPreset(); commit("キャンバス変更"); renderDrawing();
+    editor.document.canvas = { widthMm: width, heightMm: height }; editor.selected = -1; syncPreset(); $d("#drawingCoordinates").textContent = `${width} × ${height} mm`; commit("キャンバス変更"); renderDrawing();
   }
   // プロファイル（Rθアームなど）から、描ける範囲に合わせたキャンバスへ切り替える。
   if (typeof window !== "undefined") window.PlotterFlowDrawing = Object.assign(window.PlotterFlowDrawing || {}, {
-    setCanvasSize(width, height) { $d("#drawingWidth").value = width; $d("#drawingHeight").value = height; changeCanvasSize(); }
+    setCanvasSize(width, height) { $d("#drawingWidth").value = width; $d("#drawingHeight").value = height; changeCanvasSize(); },
+    refresh() { if ($d("#drawingCanvas")) renderDrawing(); }
   });
   function populateDrawingControls() {
-    const c = editor.document.canvas; $d("#drawingWidth").value = c.widthMm; $d("#drawingHeight").value = c.heightMm; $d("#drawingName").value = editor.name; syncPreset();
+    const c = editor.document.canvas; $d("#drawingWidth").value = c.widthMm; $d("#drawingHeight").value = c.heightMm; $d("#drawingName").value = editor.name; syncPreset(); $d("#drawingCoordinates").textContent = `${c.widthMm} × ${c.heightMm} mm`;
   }
   function syncPreset() {
     const c = editor.document.canvas, value = `${c.widthMm}x${c.heightMm}`, select = $d("#drawingCanvasPreset");

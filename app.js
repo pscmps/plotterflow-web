@@ -255,20 +255,21 @@ const CONTROLLER_PROFILES = {
       "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。",
       "ペンは付けっぱなし（開始ツール1）で、色ごとのツール交換は使いません。アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。",
       "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSDへ保存します（M28/M29、ファームウェア0.5.0以降）。保存したファイルは本体の「GCODE RUN」ページで選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。",
-      "このプロファイルを選ぶと、編集タブのキャンバスを 100 × 60 mm にして、アームの手前の届く範囲（X −50〜50 mm、Y −125〜−65 mm）へ置きます（offset X −50 / Y −125、Y反転あり）。キャンバスの上辺がアームの旋回中心側です。"
+      "このプロファイルを選ぶと、編集タブのキャンバスを 280 × 140 mm にし、上辺の中央をアームの旋回中心に合わせます（offset X −140 / Y −140、Y反転あり）。アームが届く範囲（半円の帯）をキャンバスに薄い緑で表示するので、その中に描いてください。"
     ],
     capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true },
     rthetaPreset: "xl330-fixed-pen",
-    // 編集タブのキャンバスをこの大きさにして、アームの手前（旋回中心から離れた側）の届く範囲へ置く。
-    // X −50〜50 mm、Y −125〜−65 mm（中心 0, −95）。四隅でも R≦135 mm、旋回中心側の中央で R≧65 mm。
-    drawingCanvas: { widthMm: 100, heightMm: 60 },
+    // 編集タブのキャンバスを、アームが届く半円の帯（R60〜140 mm、θ0〜180°）が全部入る大きさにする。
+    // キャンバスの上辺中央が旋回中心（X0 Y0）、キャンバスは X −140〜140 mm、Y −140〜0 mm。
+    // 届く範囲は編集タブに薄い緑で重ねて表示する。
+    drawingCanvas: { widthMm: 280, heightMm: 140 },
     settings: {
       baudrate: 115200, header: "G90", footer: "",
       penUpCommand: "G0 Z5", penDownCommand: "G1 Z0",
       okTimeoutMs: 60000, stopStrategy: "cancel-pen-up", rthetaArmStartTool: 1, toolChangeByColor: false,
       initializeCommand: "SCAN\nM17\nG90", disconnectCommand: "M18", jogAutoDisable: false,
       penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
-      optimization: "off", scale: 1, offsetX: -50, offsetY: -125,
+      optimization: "off", scale: 1, offsetX: -140, offsetY: -140,
       // 上から見て鏡像にならないよう、SVGの下向きYを反転する（キャンバス上辺が旋回中心側）。
       yFlip: true
     }
@@ -877,7 +878,12 @@ function transformedPaths() {
 function transformOutputPaths(sourcePaths) {
   const s = state.settings; const scale = +s.scale || 1, ox = +s.offsetX || 0, oy = +s.offsetY || 0;
   let paths = sourcePaths.map(path => path.map(p => ({ x: p.x * scale + ox, y: p.y * scale + oy })));
-  if (s.yFlip && paths.length) {
+  // Rθアームなど、キャンバスの大きさを決めているプロファイルでは、図形の範囲ではなくキャンバスの高さで
+  // 上下反転する。どこに描いても紙の上の位置が変わらず、編集タブに出す「届く範囲」と一致する。
+  const flipHeight = activeControllerProfile().drawingCanvas?.heightMm;
+  if (s.yFlip && flipHeight && paths.length) {
+    paths = sourcePaths.map(path => path.map(p => ({ x: p.x * scale + ox, y: oy + (flipHeight - p.y) * scale })));
+  } else if (s.yFlip && paths.length) {
     const ys = paths.flat().map(p => p.y), axis = Math.min(...ys) + Math.max(...ys);
     paths = paths.map(path => path.map(p => ({ x: p.x, y: axis - p.y })));
   }
@@ -983,7 +989,7 @@ function generateFromLayoutPaths(paths, outputName = "") { return buildGcodeFrom
 function notifyReloadSimulation(code = state.settings.reloadGcode) { window.dispatchEvent(new CustomEvent("plotterflow:reload-start", { detail: { gcode: code || "" } })); }
 function simulationGcodeOptions() { return [{ id: "editor", name: "現在のエディタ" }, ...state.library.map(item => ({ id: item.id, name: item.name }))]; }
 function simulationGcode(id) { return id === "editor" ? $("#gcodeEditor").value : state.library.find(item => item.id === id)?.gcode || ""; }
-window.PlotterFlow = { generateFromPaths: generateFromLayoutPaths, switchTab, getSettings: () => state.settings, parseGcodeMoves, simulateReload: notifyReloadSimulation, simulationGcodeOptions, simulationGcode };
+window.PlotterFlow = { reachCanvasArea: rthetaReachCanvasArea, generateFromPaths: generateFromLayoutPaths, switchTab, getSettings: () => state.settings, parseGcodeMoves, simulateReload: notifyReloadSimulation, simulationGcodeOptions, simulationGcode };
 
 function setPreviewMode(mode) { state.previewMode = mode; $("#showSvgPreview").classList.toggle("active", mode === "svg"); $("#showGcodePreview").classList.toggle("active", mode === "gcode"); mode === "svg" ? renderSvgPreview() : renderGcodePreview(); }
 function renderSvgPreview() { if (!state.svgText) return; const svg = $("#previewSvg"); svg.style.display = "block"; }
@@ -1212,11 +1218,29 @@ function renderRthetaArmSettings() {
   const card = $("#rthetaArmSettings");
   if (card) card.hidden = !isRthetaArmProfile();
   renderRthetaPreview();
+  window.PlotterFlowDrawing?.refresh?.();
 }
 
 // 開発中: G-codeタブで、RθZアームへ実際に送る変換後のG-codeと、その動きを表示する。
 // 「開発中機能を表示」がオンで、Rθアームのプロファイルを選んでいるときだけ出す。
 function rthetaPreviewVisible() { return !!(state.developmentMode && isRthetaArmProfile()); }
+// 編集タブのキャンバス座標（mm、Y下向き）で、Rθアームのペン先が届く範囲の多角形を返す。対象外ならnull。
+// transformOutputPaths の逆変換なので、offset・scale・Y反転の設定を変えても表示と実際が一致する。
+function rthetaReachCanvasArea() {
+  if (!rthetaPreviewVisible()) return null;
+  const arm = window.PlotterFlowRthetaArm;
+  let config; try { config = arm.normalizeConfig(rthetaArmConfigSource()); } catch { return null; }
+  const s = state.settings, scale = +s.scale || 1, ox = +s.offsetX || 0, oy = +s.offsetY || 0;
+  const flipHeight = activeControllerProfile().drawingCanvas?.heightMm;
+  if (s.yFlip && !flipHeight) return null; // 図形の範囲で反転する設定では位置が図形しだいなので示せない
+  const tool = config.tools.get(Math.max(0, Math.trunc(+s.rthetaArmStartTool || 0))) || [...config.tools.values()][0];
+  const tcp = tool ? tool.tcp : { radial: 0, lateral: 0 };
+  const toCanvas = p => ({ x: (p.x - ox) / scale, y: s.yFlip ? flipHeight - (p.y - oy) / scale : (p.y - oy) / scale });
+  const { r, theta } = config.limits, n = 120, points = [];
+  for (let i = 0; i <= n; i++) points.push(toCanvas(arm.poseToXy(tcp, r[1], theta[0] + (theta[1] - theta[0]) * i / n)));
+  for (let i = n; i >= 0; i--) points.push(toCanvas(arm.poseToXy(tcp, Math.max(r[0], 0), theta[0] + (theta[1] - theta[0]) * i / n)));
+  return { points, pivot: toCanvas({ x: 0, y: 0 }), label: `R ${r[0]}〜${r[1]} mm・θ ${theta[0]}〜${theta[1]}°` };
+}
 let rthetaPreviewTimer = null;
 function scheduleRthetaPreview() {
   clearTimeout(rthetaPreviewTimer);

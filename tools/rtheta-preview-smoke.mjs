@@ -100,24 +100,45 @@ if (shots.top === shots.fit) fail("fit view must zoom", shots);
 // 3b. プロファイルでキャンバスが 100×60 mm になり、キャンバス全体に描いた非対称の「F」が
 //     届く範囲に収まり、上から見て鏡像にならない（縦棒が左、横棒が右へ伸びる。上辺が旋回中心側）。
 const canvas = await evaluate(`({ width: document.querySelector('#drawingWidth').value, height: document.querySelector('#drawingHeight').value, preset: document.querySelector('#drawingCanvasPreset').value, s: (({ offsetX, offsetY, yFlip, scale }) => ({ offsetX, offsetY, yFlip, scale }))(window.state.settings) })`);
-if (canvas.width !== "100" || canvas.height !== "60" || canvas.preset !== "100x60" || canvas.s.offsetX !== -50 || canvas.s.offsetY !== -125 || canvas.s.yFlip !== true) fail("arm canvas", canvas);
+if (canvas.width !== "280" || canvas.height !== "140" || canvas.preset !== "280x140" || canvas.s.offsetX !== -140 || canvas.s.offsetY !== -140 || canvas.s.yFlip !== true) fail("arm canvas", canvas);
 const letterF = await evaluate(`(() => {
-  // キャンバス座標（mm、Yは下向き）。縦棒 x=0、上の横棒 y=0、中の横棒 y=30。四隅いっぱいまで使う。
-  window.PlotterFlow.generateFromPaths([[{x:0,y:60},{x:0,y:0},{x:100,y:0}], [{x:0,y:30},{x:60,y:30}]], 'f.json');
+  // キャンバス座標（mm、Yは下向き）。上辺中央(140,0)が旋回中心なので、機械座標は X=x−140、Y=−y。
+  // 縦棒 x=110 (y 70→130)、上の横棒 y=70 (x 110→170)、中の横棒 y=100 (x 110→150)。
+  window.PlotterFlow.generateFromPaths([[{x:110,y:130},{x:110,y:70},{x:170,y:70}], [{x:110,y:100},{x:150,y:100}]], 'f.json');
   const code = document.querySelector('#gcodeEditor').value;
   const pts = code.split('\\n').map(l => l.match(/^G1 X(-?[\\d.]+) Y(-?[\\d.]+)/)).filter(Boolean).map(m => ({ x: +m[1], y: +m[2] }));
   renderRthetaPreview();
   return { pts, status: document.querySelector('#rthetaPreviewStatus').textContent, error: document.querySelector('#rthetaPreviewStatus').classList.contains('error') };
 })()`);
 const xs = letterF.pts.map(p => p.x), ys = letterF.pts.map(p => p.y);
-if (letterF.error || Math.min(...xs) < -50.01 || Math.max(...xs) > 50.01 || Math.min(...ys) < -125.01 || Math.max(...ys) > -64.99) fail("F inside reach", { status: letterF.status, xs: [Math.min(...xs), Math.max(...xs)], ys: [Math.min(...ys), Math.max(...ys)] });
-// 上の横棒（キャンバス y=0）は旋回中心側 = 機械Y最大（−65）。中の横棒は x=−50〜10 で Y=−95。
-const topBar = letterF.pts.filter(p => Math.abs(p.y + 65) < 0.01), midBar = letterF.pts.filter(p => Math.abs(p.y + 95) < 0.01);
-if (!topBar.some(p => Math.abs(p.x - 50) < 0.01) || !midBar.some(p => Math.abs(p.x - 10) < 0.01)) fail("F orientation", letterF.pts);
+if (letterF.error || Math.min(...xs) < -30.01 || Math.max(...xs) > 30.01 || Math.min(...ys) < -130.01 || Math.max(...ys) > -69.99) fail("F inside reach", { status: letterF.status, xs: [Math.min(...xs), Math.max(...xs)], ys: [Math.min(...ys), Math.max(...ys)] });
+// 上の横棒は旋回中心側 = Y −70 で X −30〜30。中の横棒は Y −100 で X −30〜10。
+const topBar = letterF.pts.filter(p => Math.abs(p.y + 70) < 0.01), midBar = letterF.pts.filter(p => Math.abs(p.y + 100) < 0.01);
+if (!topBar.some(p => Math.abs(p.x - 30) < 0.01) || !midBar.some(p => Math.abs(p.x - 10) < 0.01)) fail("F orientation", letterF.pts);
 if (shotDir) {
   const rect = await evaluate(`(() => { document.querySelector('[data-rtheta-view="top"]').click(); const card = document.querySelector('#rthetaPreviewCard'); card.scrollIntoView(); const r = card.getBoundingClientRect(); return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height }; })()`);
   const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { ...rect, scale: 1 } });
   (await import("node:fs")).writeFileSync(`${shotDir}/rtheta-preview-canvas-f.png`, Buffer.from(image.data, "base64"));
+}
+
+// 3c. 小さな図形も描いた場所どおりに出る（図形の範囲で反転しない）。キャンバス y 70〜75 → 機械Y −70〜−75。
+const small = await evaluate(`(() => {
+  window.PlotterFlow.generateFromPaths([[{x:130,y:70},{x:150,y:70},{x:150,y:75}]], 'small.json');
+  return document.querySelector('#gcodeEditor').value.split('\\n').map(l => l.match(/^G1 X(-?[\\d.]+) Y(-?[\\d.]+)/)).filter(Boolean).map(m => ({ x: +m[1], y: +m[2] }));
+})()`);
+if (!small.length || small.some(p => p.y < -75.01 || p.y > -69.99)) fail("small shape near pivot side", small);
+
+// 3d. 編集タブのキャンバスに、届く範囲が薄く重なって出る（図形としては数えない）。
+const reach = await evaluate(`(() => {
+  document.querySelector('[data-tab="drawing"]').click(); window.PlotterFlowDrawing.refresh();
+  const area = document.querySelector('#drawingCanvas .drawing-reach-area'), hint = document.querySelector('#drawingReachHint');
+  return { area: !!area, pointerEvents: area?.getAttribute('pointer-events'), hint: hint.hidden ? '' : hint.textContent, objects: document.querySelector('#drawingObjectCount').textContent };
+})()`);
+if (!reach.area || reach.pointerEvents !== "none" || !/届く範囲/.test(reach.hint) || reach.objects !== "0オブジェクト") fail("reach overlay", reach);
+if (shotDir) {
+  const rect = await evaluate(`(() => { const card = document.querySelector('.drawing-canvas-card'); card.scrollIntoView(); const r = card.getBoundingClientRect(); return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height }; })()`);
+  const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { ...rect, scale: 1 } });
+  (await import("node:fs")).writeFileSync(`${shotDir}/drawing-reach-area.png`, Buffer.from(image.data, "base64"));
 }
 
 // 4. 可動範囲の外は、エラー表示になって図とコードが空になる。
@@ -129,6 +150,8 @@ if (!bad.error || bad.code !== "" || !/可動範囲の外/.test(bad.status)) fai
 await evaluate(`(() => { window.confirm = () => true; const toggle = document.querySelector('#developmentModeToggle'); toggle.checked = false; toggle.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
 await delay(400);
 if (!(await evaluate(cardState)).hidden) fail("hidden after development mode off", false);
+const reachAfter = await evaluate(`(() => { window.PlotterFlowDrawing.refresh(); return { area: !!document.querySelector('#drawingCanvas .drawing-reach-area'), hintHidden: document.querySelector('#drawingReachHint').hidden }; })()`);
+if (reachAfter.area || !reachAfter.hintHidden) fail("reach overlay must disappear", reachAfter);
 
 console.log(JSON.stringify({ status: shown.status, lines: lines.length, views: shots }, null, 2));
 socket.close();
