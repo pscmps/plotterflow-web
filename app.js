@@ -230,11 +230,38 @@ const CONTROLLER_PROFILES = {
       "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。"
     ],
     capabilities: { rthetaArm: true, statusPolling: false },
+    rthetaPreset: "sts3215-rack",
     settings: {
       baudrate: 115200, header: "G90", footer: "",
       penUpCommand: "G0 Z5", penDownCommand: "G1 Z0",
-      okTimeoutMs: 60000, stopStrategy: "cancel-pen-up",
+      okTimeoutMs: 60000, stopStrategy: "cancel-pen-up", rthetaArmStartTool: 0,
       initializeCommand: "M17\nG90", disconnectCommand: "M18", jogAutoDisable: false,
+      penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
+      optimization: "off", yFlip: false
+    }
+  },
+  "rp2350-touch-xl330-rtheta-arm": {
+    development: true,
+    label: "RP2350-Touch-LCD-2 XL330 RθZアーム XY変換（開発中・実機未確認）",
+    phase: "開発中",
+    verification: "ファーム0.3.0の応答と未校正時の拒否のみ確認。描画は実機未確認です。",
+    summary: "Waveshare RP2350-Touch-LCD-2とXL330-M288×3（ID1=Z、ID2=θ、ID3=R）のRθZアームへ、XY G-codeを送信直前にRθZ直接入力（X=R mm / Y=θ deg / Z=Z mm）へ変換して送ります。変換・ツール交換の展開はSTS3215版と同じです。",
+    notes: [
+      "ファームは plotterflow-firmware-core の rp2350_touch_xl330 0.3.0以降（G-code受付付き）が必要です。DATAはGP22（ピンヘッダ25番）です。",
+      "最初に一度だけ、USBまたは本体画面で SCAN → SETMODES（必要な場合）→ アームを基準姿勢に置いて CALZERO を行います。基準姿勢が R100 mm / θ90° / Z0 mm になります。",
+      "初期化で SCAN・M17（3軸をその場で保持してトルクON）・G90 を送ります。届かない移動は error:move_not_reached で止まり、トルク不足の目安になります。",
+      "停止（0x85）はトルクを入れたままその場で保持します。本体のSTOPはトルクOFFです。",
+      "サーボの外部5V（PD電源など）が落ちると全軸が応答しなくなります。初期化でSCANエラーになったら、まず給電を確認してください。",
+      "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。",
+      "ペンは付けっぱなし（開始ツール1）で、色ごとのツール交換は使いません。アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。"
+    ],
+    capabilities: { rthetaArm: true, statusPolling: false },
+    rthetaPreset: "xl330-fixed-pen",
+    settings: {
+      baudrate: 115200, header: "G90", footer: "",
+      penUpCommand: "G0 Z5", penDownCommand: "G1 Z0",
+      okTimeoutMs: 60000, stopStrategy: "cancel-pen-up", rthetaArmStartTool: 1, toolChangeByColor: false,
+      initializeCommand: "SCAN\nM17\nG90", disconnectCommand: "M18", jogAutoDisable: false,
       penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
       optimization: "off", yFlip: false
     }
@@ -1138,8 +1165,14 @@ function sts3215AxisConfigCommand() {
 function isRthetaArmProfile() { return activeControllerProfile().capabilities?.rthetaArm === true; }
 // RθZアーム: 送信前にXY G-codeをRθZ直接入力へ変換する。装着中ツールはPlotterFlow側で追跡する（センサーなし）。
 function rthetaArmStartTool() { return state.rthetaArmTool ?? Math.max(0, Math.trunc(+state.settings.rthetaArmStartTool || 0)); }
+// アーム設定(JSON)が空なら、選んでいるプロファイル用の既定値を使う。
+function rthetaArmPreset() {
+  const arm = window.PlotterFlowRthetaArm;
+  return arm.PRESETS[activeControllerProfile().rthetaPreset] || arm.DEFAULT_CONFIG;
+}
 function convertForRthetaArm(code) {
-  return window.PlotterFlowRthetaArm.convertProgram(code, state.settings.rthetaArmConfig, { startTool: rthetaArmStartTool() });
+  const config = String(state.settings.rthetaArmConfig || "").trim() ? state.settings.rthetaArmConfig : rthetaArmPreset();
+  return window.PlotterFlowRthetaArm.convertProgram(code, config, { startTool: rthetaArmStartTool() });
 }
 function confirmRthetaArmStart() {
   if (state.rthetaArmTool !== undefined) return true;
@@ -1184,7 +1217,7 @@ function bindRthetaArmSettings() {
   $("#rthetaArmCheck")?.addEventListener("click", () => checkRthetaArmConversion(false));
   $("#rthetaArmDownload")?.addEventListener("click", () => checkRthetaArmConversion(true));
   $("#rthetaArmDefaults")?.addEventListener("click", () => {
-    $("#settingsForm").elements.rthetaArmConfig.value = JSON.stringify(window.PlotterFlowRthetaArm.DEFAULT_CONFIG, null, 2);
+    $("#settingsForm").elements.rthetaArmConfig.value = JSON.stringify(rthetaArmPreset(), null, 2);
     $("#rthetaArmStatus").textContent = "初期値（仮値）を入れました。「設定を保存」で確定します。";
   });
 }

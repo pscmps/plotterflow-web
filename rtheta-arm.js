@@ -18,6 +18,15 @@
         rack: { approach: [62, 16, 15], pickup: [70, 16, 5], release: [70, 16, 8] } }
     ]
   };
+  // RP2350-Touch-LCD-2 + XL330-M288×3 のアーム。ペンは付けっぱなし（ツール交換なし）。
+  // 範囲は基準姿勢（R100・θ90・Z0）まわりの控えめな仮値。実機で測って広げる。
+  const XL330_FIXED_PEN_CONFIG = {
+    limits: { r: [60, 140], theta: [0, 180], z: [-5, 20] },
+    drawStepMm: 1,
+    rackFeed: 600,
+    tools: [{ number: 1, tcp: { radial: 0, lateral: 0 } }]
+  };
+  const PRESETS = { "sts3215-rack": DEFAULT_CONFIG, "xl330-fixed-pen": XL330_FIXED_PEN_CONFIG };
   const EPSILON = 1e-9;
   const MAX_SEGMENTS_PER_LINE = 5000;
 
@@ -78,18 +87,22 @@
       if (tools.has(number)) throw new RthetaArmError(`ツール番号が重複しています: T${number}`);
       const tcp = tool.tcp || {};
       if (!Number.isFinite(tcp.radial) || !Number.isFinite(tcp.lateral)) throw new RthetaArmError(`T${number} の tcp.radial / tcp.lateral が不正です`);
-      const rack = tool.rack || {};
-      for (const name of ["approach", "pickup", "release"]) {
-        if (!isPose(rack[name])) throw new RthetaArmError(`T${number} の rack.${name} は [R, θ, Z] で指定してください`);
-        if (!poseInside(rack[name], limits)) throw new RthetaArmError(`T${number} の rack.${name} が可動範囲の外です`);
+      // rack を省略したツールは「付けっぱなしの固定ペン」。T<n> M6 で取得・返却はできない。
+      let rack = null;
+      if (tool.rack !== undefined && tool.rack !== null) {
+        const source = tool.rack;
+        for (const name of ["approach", "pickup", "release"]) {
+          if (!isPose(source[name])) throw new RthetaArmError(`T${number} の rack.${name} は [R, θ, Z] で指定してください`);
+          if (!poseInside(source[name], limits)) throw new RthetaArmError(`T${number} の rack.${name} が可動範囲の外です`);
+        }
+        // ラック動作の途中点（approachのRとpickup/releaseの高さの組合せ）も範囲内であること。
+        for (const pose of [[source.approach[0], source.pickup[1], source.pickup[2]], [source.pickup[0], source.pickup[1], source.approach[2]],
+          [source.release[0], source.release[1], source.approach[2]], [source.approach[0], source.release[1], source.release[2]]]) {
+          if (!poseInside(pose, limits)) throw new RthetaArmError(`T${number} のラック動作が可動範囲の外を通ります`);
+        }
+        rack = { approach: [...source.approach], pickup: [...source.pickup], release: [...source.release] };
       }
-      // ラック動作の途中点（approachのRとpickup/releaseの高さの組合せ）も範囲内であること。
-      for (const pose of [[rack.approach[0], rack.pickup[1], rack.pickup[2]], [rack.pickup[0], rack.pickup[1], rack.approach[2]],
-        [rack.release[0], rack.release[1], rack.approach[2]], [rack.approach[0], rack.release[1], rack.release[2]]]) {
-        if (!poseInside(pose, limits)) throw new RthetaArmError(`T${number} のラック動作が可動範囲の外を通ります`);
-      }
-      tools.set(number, { number, tcp: { radial: tcp.radial, lateral: tcp.lateral },
-        rack: { approach: [...rack.approach], pickup: [...rack.pickup], release: [...rack.release] } });
+      tools.set(number, { number, tcp: { radial: tcp.radial, lateral: tcp.lateral }, rack });
     }
     return { limits: { r: [...limits.r], theta: [...limits.theta], z: [...limits.z] }, drawStepMm, rackFeed, tools };
   }
@@ -142,6 +155,11 @@
     const changeTool = (wanted, lineNumber) => {
       if (wanted !== 0 && !config.tools.has(wanted)) throw new RthetaArmError(`T${wanted} が設定にありません`, lineNumber);
       if (wanted === tool) return;
+      for (const number of [tool, wanted]) {
+        if (number !== 0 && !config.tools.get(number).rack) {
+          throw new RthetaArmError(`T${number} はラック未設定の固定ペンなので、ツール交換（T<n> M6）できません。色ごとのツール交換をオフにしてください`, lineNumber);
+        }
+      }
       let last = null;
       if (tool !== 0) { last = config.tools.get(tool); out.push(...releaseLines(last, z, config.rackFeed)); z = last.rack.approach[2]; }
       if (wanted !== 0) { last = config.tools.get(wanted); out.push(...pickupLines(last, z, config.rackFeed)); stats.toolChanges++; }
@@ -223,7 +241,7 @@
     return { lines: out, sendLines: out.filter(line => !line.startsWith(";")), stats, finalTool: tool };
   }
 
-  const api = { DEFAULT_CONFIG, RthetaArmError, poseToXy, xyToPose, normalizeConfig, convertProgram };
+  const api = { DEFAULT_CONFIG, XL330_FIXED_PEN_CONFIG, PRESETS, RthetaArmError, poseToXy, xyToPose, normalizeConfig, convertProgram };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PlotterFlowRthetaArm = api;
 })(typeof window !== "undefined" ? window : globalThis);
