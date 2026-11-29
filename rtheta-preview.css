@@ -1,0 +1,6 @@
+.rtheta-preview-card{margin-top:20px}
+.rtheta-preview-grid{display:grid;grid-template-columns:minmax(260px,.8fr) minmax(360px,1.2fr);gap:20px;align-items:start}
+.rtheta-preview-grid textarea{height:520px}
+.rtheta-preview{height:520px}
+.legend .rtheta-range{height:10px;background:#dbe9f3;border:1px solid #8fb3cc}
+@media(max-width:950px){.rtheta-preview-grid{grid-template-columns:1fr}.rtheta-preview-grid textarea,.rtheta-preview{height:360px}}
