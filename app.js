@@ -769,7 +769,7 @@ function init() {
   migrateSts3215DirectAxesProfile();
   if (!localStorage.getItem("plotterflow.svgOrientationV1")) { state.settings.yFlip = true; saveJSON("plotterflow.settings", state.settings); localStorage.setItem("plotterflow.svgOrientationV1", "1"); }
   $$(".tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-  bindSvg(); bindEditor(); bindSettings(); bindSerial(); bindDevelopment(); bindRthetaArmSettings(); bindJobs();
+  bindSvg(); bindEditor(); bindSettings(); bindSerial(); bindDevelopment(); bindRthetaArmSettings(); bindRthetaPreview(); bindJobs();
   populateSettings(); refreshLibrary(); updateEditorStats(); renderJobs();
   if (!("serial" in navigator)) log("Web SerialはChrome/EdgeのHTTPSまたはlocalhostで利用できます。", "rx");
   installLocalTestBridge();
@@ -993,6 +993,7 @@ function renderGcodePreview() {
     if (previewPosition) previewPosition = flipPoint(previewPosition);
   }
   renderTrajectorySvg(svg, moves, previewPosition);
+  scheduleRthetaPreview();
   if ($("#serialSource")?.value === "editor") renderSerialTrajectory($("#gcodeEditor").value, $("#gcodeName").value);
 }
 function renderTrajectorySvg(svg, moves, previewPosition = null) {
@@ -1034,7 +1035,7 @@ function parseGcodeMoves(code) {
 }
 
 function bindEditor() {
-  $("#gcodeEditor").addEventListener("input", () => { state.previewNormalizeY = false; updateEditorStats(); if (state.previewMode === "gcode") renderGcodePreview(); });
+  $("#gcodeEditor").addEventListener("input", () => { state.previewNormalizeY = false; updateEditorStats(); if (state.previewMode === "gcode") renderGcodePreview(); scheduleRthetaPreview(); });
   $("#gcodeName").addEventListener("input", () => updateSdFilenameFromSource(true));
   $("#saveGcode").addEventListener("click", saveCurrentGcode); $("#downloadGcode").addEventListener("click", downloadGcode); $("#downloadSdGcode").addEventListener("click", downloadSdGcode);
   $("#newGcode").addEventListener("click", () => loadEditor(null)); $("#duplicateGcode").addEventListener("click", duplicateGcode);
@@ -1171,9 +1172,11 @@ function rthetaArmPreset() {
   const arm = window.PlotterFlowRthetaArm;
   return arm.PRESETS[activeControllerProfile().rthetaPreset] || arm.DEFAULT_CONFIG;
 }
+function rthetaArmConfigSource() {
+  return String(state.settings.rthetaArmConfig || "").trim() ? state.settings.rthetaArmConfig : rthetaArmPreset();
+}
 function convertForRthetaArm(code, startTool = rthetaArmStartTool()) {
-  const config = String(state.settings.rthetaArmConfig || "").trim() ? state.settings.rthetaArmConfig : rthetaArmPreset();
-  return window.PlotterFlowRthetaArm.convertProgram(code, config, { startTool });
+  return window.PlotterFlowRthetaArm.convertProgram(code, rthetaArmConfigSource(), { startTool });
 }
 // SDへ保存するファイルは、後で本体だけで実行する。その時点の装着状態は分からないので、
 // 設定の「開始時のツール番号」を前提に変換し、変換後のRθZの行だけを保存する。
@@ -1199,6 +1202,127 @@ async function sendJobProgram(code, options) {
 function renderRthetaArmSettings() {
   const card = $("#rthetaArmSettings");
   if (card) card.hidden = !isRthetaArmProfile();
+  renderRthetaPreview();
+}
+
+// 開発中: G-codeタブで、RθZアームへ実際に送る変換後のG-codeと、その動きを表示する。
+// 「開発中機能を表示」がオンで、Rθアームのプロファイルを選んでいるときだけ出す。
+function rthetaPreviewVisible() { return !!(state.developmentMode && isRthetaArmProfile()); }
+let rthetaPreviewTimer = null;
+function scheduleRthetaPreview() {
+  clearTimeout(rthetaPreviewTimer);
+  rthetaPreviewTimer = setTimeout(renderRthetaPreview, 200);
+}
+// 変換後の行から関節空間の移動を取り出す（X=R mm, Y=θ deg, Z=Z mm、すべて絶対値）。
+function parseRthetaMoves(lines) {
+  let r = null, theta = null, z = null; const moves = [];
+  for (const raw of lines) {
+    const line = raw.replace(/;.*$/, "").trim().toUpperCase();
+    const motion = line.match(/^G0*([01])(?![0-9.])/); if (!motion) continue;
+    const words = {};
+    line.replace(/([XYZ])\s*(-?(?:\d+\.?\d*|\.\d+))/g, (_, letter, value) => { words[letter] = +value; return ""; });
+    if ("Z" in words) z = words.Z;
+    const nextR = words.X ?? r, nextTheta = words.Y ?? theta;
+    if (r !== null && theta !== null && nextR !== null && nextTheta !== null && (nextR !== r || nextTheta !== theta)) {
+      moves.push({ type: motion[1] === "0" ? "travel" : "draw", from: { r, theta }, to: { r: nextR, theta: nextTheta }, z });
+    }
+    r = nextR; theta = nextTheta;
+  }
+  return moves;
+}
+function renderRthetaPreview() {
+  const card = $("#rthetaPreviewCard"); if (!card) return;
+  card.hidden = !rthetaPreviewVisible(); if (card.hidden) return;
+  const status = $("#rthetaPreviewStatus"), code = $("#rthetaPreviewCode"), svg = $("#rthetaPreviewSvg"), caption = $("#rthetaPreviewCaption");
+  const source = $("#gcodeEditor").value;
+  if (!source.trim()) {
+    status.classList.remove("error"); status.textContent = "G-codeを入力すると、RθZアーム用に変換した結果を表示します。";
+    code.value = ""; svg.innerHTML = ""; caption.textContent = ""; state.rthetaPreviewLines = []; return;
+  }
+  const arm = window.PlotterFlowRthetaArm;
+  let result, config;
+  try {
+    config = arm.normalizeConfig(rthetaArmConfigSource());
+    result = convertForRthetaArm(source, Math.max(0, Math.trunc(+state.settings.rthetaArmStartTool || 0)));
+  } catch (error) {
+    status.classList.add("error"); status.textContent = `変換できません: ${error.message}`;
+    code.value = ""; svg.innerHTML = ""; caption.textContent = ""; state.rthetaPreviewLines = []; return;
+  }
+  const { stats } = result;
+  state.rthetaPreviewLines = result.sendLines;
+  code.value = result.sendLines.join("\n");
+  status.classList.remove("error");
+  status.textContent = `変換OK: 送信 ${result.sendLines.length}行（元 ${stats.sourceLines}行）・描画 ${stats.drawSegments}区間・空走 ${stats.travelMoves}回` +
+    (stats.toolChanges ? `・ツール取得 ${stats.toolChanges}回` : "");
+  const moves = parseRthetaMoves(result.sendLines);
+  const firstTool = config.tools.get(Math.max(0, Math.trunc(+state.settings.rthetaArmStartTool || 0))) || [...config.tools.values()][0];
+  const tcp = firstTool ? firstTool.tcp : { radial: 0, lateral: 0 };
+  drawRthetaPreview(svg, moves, config.limits, tcp, state.rthetaPreviewView || "top");
+  const rs = moves.flatMap(m => [m.from.r, m.to.r]), ts = moves.flatMap(m => [m.from.theta, m.to.theta]);
+  const range = values => values.length ? `${fmt(Math.min(...values))}〜${fmt(Math.max(...values))}` : "-";
+  caption.textContent = `使うR ${range(rs)} mm（可動 ${config.limits.r[0]}〜${config.limits.r[1]}）・θ ${range(ts)}°（可動 ${config.limits.theta[0]}〜${config.limits.theta[1]}）。` +
+    (state.rthetaPreviewView === "joint" ? "横軸θ（右ほど大きい）・縦軸R（上ほど大きい）。" : "上から見た図。θ旋回中心が原点、θ=0°が右(+X)、θ=90°が下(−Y)。");
+}
+function drawRthetaPreview(svg, moves, limits, tcp, view) {
+  const arm = window.PlotterFlowRthetaArm;
+  const joint = view === "joint";
+  // 上からの図は +Y を上にするため y を反転して描く。θ–R図は x=θ、y=R（上ほど大きい）。
+  const project = (r, theta) => {
+    if (joint) return { x: theta, y: -r };
+    const p = arm.poseToXy(tcp, r, theta); return { x: p.x, y: -p.y };
+  };
+  // 関節は各軸が直線的に動くので、空走も含めて関節空間で分割してから写す（上から見ると曲線になる）。
+  const sample = (from, to) => {
+    const steps = joint ? 1 : Math.min(90, Math.max(1, Math.ceil(Math.max(Math.abs(to.theta - from.theta) * Math.max(from.r, to.r) * Math.PI / 180, Math.abs(to.r - from.r)) / 2)));
+    const points = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps; points.push(project(from.r + (to.r - from.r) * t, from.theta + (to.theta - from.theta) * t));
+    }
+    return points;
+  };
+  const rangePoints = [];
+  if (joint) {
+    rangePoints.push(project(limits.r[0], limits.theta[0]), project(limits.r[0], limits.theta[1]), project(limits.r[1], limits.theta[1]), project(limits.r[1], limits.theta[0]));
+  } else {
+    const n = 90;
+    for (let i = 0; i <= n; i++) rangePoints.push(project(limits.r[1], limits.theta[0] + (limits.theta[1] - limits.theta[0]) * i / n));
+    for (let i = n; i >= 0; i--) rangePoints.push(project(limits.r[0], limits.theta[0] + (limits.theta[1] - limits.theta[0]) * i / n));
+  }
+  const paths = moves.map(m => ({ type: m.type, points: sample(m.from, m.to) }));
+  const drawnPoints = paths.flatMap(p => p.points);
+  const framePoints = view === "fit" && drawnPoints.length ? drawnPoints : [...rangePoints, ...drawnPoints, ...(joint ? [] : [{ x: 0, y: 0 }])];
+  if (!framePoints.length) { svg.innerHTML = ""; svg.removeAttribute("viewBox"); return; }
+  const xs = framePoints.map(p => p.x), ys = framePoints.map(p => p.y);
+  const width = Math.max(...xs) - Math.min(...xs), height = Math.max(...ys) - Math.min(...ys);
+  const pad = Math.max(2, Math.max(width, height) * 0.06);
+  svg.setAttribute("viewBox", `${Math.min(...xs) - pad} ${Math.min(...ys) - pad} ${(width || 10) + 2 * pad} ${(height || 10) + 2 * pad}`);
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet"); // θ–R図も 1° = 1 mm の等倍で描く
+  const polyline = (points, attrs) => `<polyline points="${points.map(p => `${p.x.toFixed(3)},${p.y.toFixed(3)}`).join(" ")}" fill="none" vector-effect="non-scaling-stroke" ${attrs}/>`;
+  const start = paths[0]?.points[0];
+  svg.innerHTML =
+    `<polygon points="${rangePoints.map(p => `${p.x.toFixed(3)},${p.y.toFixed(3)}`).join(" ")}" fill="#dbe9f3" fill-opacity="0.55" stroke="#8fb3cc" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
+    (joint ? "" : `<circle cx="0" cy="0" r="${(pad * 0.25).toFixed(3)}" fill="#33434b"/>`) +
+    paths.map(p => polyline(p.points, p.type === "draw" ? 'stroke="#087985" stroke-width="1.6"' : 'stroke="#df8a32" stroke-width="1" stroke-dasharray="4 3"')).join("") +
+    (start ? `<circle cx="${start.x.toFixed(3)}" cy="${start.y.toFixed(3)}" r="${(pad * 0.2).toFixed(3)}" fill="#d02f52"/>` : "");
+}
+function bindRthetaPreview() {
+  document.querySelectorAll("[data-rtheta-view]").forEach(button => button.addEventListener("click", () => {
+    state.rthetaPreviewView = button.dataset.rthetaView;
+    document.querySelectorAll("[data-rtheta-view]").forEach(other => other.classList.toggle("active", other === button));
+    renderRthetaPreview();
+  }));
+  $("#copyRthetaCode")?.addEventListener("click", async () => {
+    const text = (state.rthetaPreviewLines || []).join("\n");
+    if (!text) return toast("変換後のG-codeがありません");
+    try { await navigator.clipboard.writeText(text + "\n"); toast("変換後のG-codeをコピーしました"); }
+    catch { $("#rthetaPreviewCode").select(); toast("コピーできませんでした。選択した状態にしたので Ctrl+C でコピーしてください"); }
+  });
+  $("#downloadRthetaCode")?.addEventListener("click", () => {
+    const text = (state.rthetaPreviewLines || []).join("\n");
+    if (!text) return toast("変換後のG-codeがありません");
+    const blob = new Blob([text + "\n"], { type: "text/plain" }), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = ensureExt($("#gcodeName").value.trim() || "untitled.gcode").replace(/\.(gcode|nc|tap)$/i, "-rtheta.gcode"); a.click(); URL.revokeObjectURL(a.href);
+  });
 }
 function checkRthetaArmConversion(download = false) {
   const status = $("#rthetaArmStatus");

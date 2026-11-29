@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="simulation.css">
   <link rel="stylesheet" href="simulation-load.css?v=20260711-2">
   <link rel="stylesheet" href="help.css">
+  <link rel="stylesheet" href="rtheta-preview.css?v=20261130-1">
 </head>
 <body>
   <header class="app-header">
@@ -187,6 +188,21 @@
         <div class="card-title"><h2>G-codeプレビュー</h2><div class="segmented legacy-preview-switch"><button id="showSvgPreview">SVG</button><button id="showGcodePreview" class="active">G-code</button></div></div>
         <div id="preview" class="preview"><svg id="previewSvg" aria-label="G-code描画プレビュー"></svg></div>
         <div class="legend"><span><i class="draw"></i>描画</span><span><i class="travel"></i>空走</span><span><i class="position"></i>現在位置</span></div>
+      </article>
+      <article id="rthetaPreviewCard" class="card rtheta-preview-card" hidden>
+        <div class="card-title"><h2>Rθアーム変換後（実機へ送るG-code・開発中）</h2><div class="segmented"><button data-rtheta-view="top" class="active">上から（全体）</button><button data-rtheta-view="fit">上から（図形）</button><button data-rtheta-view="joint">θ–R</button></div></div>
+        <p id="rthetaPreviewStatus" class="status">G-codeを入力すると、RθZアーム用に変換した結果を表示します。</p>
+        <div class="rtheta-preview-grid">
+          <div>
+            <textarea id="rthetaPreviewCode" class="code" rows="22" spellcheck="false" readonly aria-label="変換後のRθZ G-code"></textarea>
+            <div class="actions"><button id="copyRthetaCode">コピー</button><button id="downloadRthetaCode">ダウンロード</button></div>
+          </div>
+          <div>
+            <div class="preview rtheta-preview"><svg id="rthetaPreviewSvg" aria-label="Rθアームの動きのプレビュー"></svg></div>
+            <p id="rthetaPreviewCaption" class="muted"></p>
+          </div>
+        </div>
+        <div class="legend"><span><i class="draw"></i>描画（G1）</span><span><i class="travel"></i>空走（G0・関節移動）</span><span><i class="rtheta-range"></i>可動範囲</span><span><i class="position"></i>開始点</span></div>
       </article>
     </section>
 
