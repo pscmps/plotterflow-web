@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="simulation.css">
   <link rel="stylesheet" href="simulation-load.css?v=20260711-2">
   <link rel="stylesheet" href="help.css">
-  <link rel="stylesheet" href="rtheta-preview.css?v=20261130-2">
+  <link rel="stylesheet" href="rtheta-preview.css?v=20261130-3">
 </head>
 <body>
   <header class="app-header">
@@ -311,6 +311,30 @@
         <div class="preview serial-trajectory-preview"><svg id="serialTrajectorySvg" aria-label="送信するG-code軌跡"></svg></div>
         <div class="legend"><span><i class="draw"></i>描画</span><span><i class="travel"></i>空走</span><span><i class="position"></i>現在位置</span></div>
       </article>
+      <article id="rthetaTeachCard" class="card rtheta-teach-card" hidden>
+        <div class="card-title"><h2>ダイレクトティーチング（録画・開発中）</h2><span id="rthetaTeachState" class="muted">停止中</span></div>
+        <p class="muted">トルクを切ったアームを手で動かし、その動きを記録してG-codeにします。録画中はアームを手で支えてください（Zが自重で下がることがあります）。先に接続して「初期化」（SCAN）を済ませ、CALZEROで基準を取ってある必要があります。</p>
+        <div class="rtheta-teach-grid">
+          <div>
+            <div class="inline compact-inputs">
+              <label>読む間隔 (ms)<input id="teachInterval" type="number" min="20" max="1000" step="10" value="50"></label>
+              <label>間引き (mm)<input id="teachTolerance" type="number" min="0.05" max="10" step="0.05" value="0.5"></label>
+            </div>
+            <div class="inline compact-inputs">
+              <label>ペン下げとみなすZ (mm以下)<input id="teachPenDownZ" type="number" min="-5" max="20" step="0.5" value="2"></label>
+              <label>安全な高さZ (mm)<input id="teachSafeZ" type="number" min="-5" max="20" step="0.5" value="5"></label>
+            </div>
+            <div class="actions"><button id="teachStart" class="primary">トルクOFFで録画開始</button><button id="teachStop">停止</button><button id="teachDiscard" class="danger">破棄</button></div>
+            <p id="teachLive" class="status">R — / θ — / Z —</p>
+            <p id="teachResult" class="status"></p>
+            <div class="actions"><button id="teachToEditor" class="secondary" disabled>XYのG-codeとしてエディタへ</button><button id="teachDownload" disabled>RθZのG-codeをダウンロード</button></div>
+            <div class="actions"><label>ペンNo.<input id="teachPenNumber" type="number" min="1" max="99" step="1" value="1"></label><button id="teachToPickup" disabled>キャッチへ保存</button><button id="teachToRelease" disabled>リリースへ保存</button></div>
+            <p class="muted">エディタへ入れたG-codeはXY座標です（ペン先の位置へ逆変換）。送信・SD保存のときに、いつもどおりRθZへ変換されます。ペン表へは、すべてG1のRθZのまま保存します。</p>
+            <textarea id="teachCode" class="code" rows="8" spellcheck="false" readonly aria-label="録画から作ったRθZ G-code"></textarea>
+          </div>
+          <div class="preview rtheta-teach-preview"><svg id="teachSvg" aria-label="録画した動き"></svg></div>
+        </div>
+      </article>
     </section>
 
     <section id="tab-jobs" class="panel">
@@ -557,6 +581,7 @@
   <script src="micropython-tmc-view.js?v=20260927-1"></script>
   <script src="micropython-board-view.js?v=20260928-1"></script>
   <script src="rtheta-arm.js?v=20261117-1"></script>
+  <script src="rtheta-teach.js?v=20261130-2"></script>
   <script src="app.js?v=20260928-1"></script>
   <script src="vendor/opentypejs/opentype.min.js"></script>
   <script src="drawing.js?v=20261130-3"></script>

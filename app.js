@@ -255,11 +255,12 @@ const CONTROLLER_PROFILES = {
       "サーボの外部5V（PD電源など）が落ちると全軸が応答しなくなります。初期化でSCANエラーになったら、まず給電を確認してください。",
       "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。ジョグ（←→でR mm、↑↓でθ°、Zボタン±1 mm）はファーム0.6.0以降の $J=G91 で動きます。ファームはR 60〜140 mm・θ 0〜180°・Z −5〜20 mmの外を拒否します。",
       "設定の「RθZアーム」欄に、ペン番号ごとのキャッチ／リリースG-codeを保存できます（今は保存だけで、送信や変換には使いません）。リロード動作はこのプロファイルでは使いません。",
+      "Serial画面の「ダイレクトティーチング」で、トルクOFFのアームを手で動かした動きを録画できます（@PF1 STATE を一定間隔で読む。ファーム0.6.0以降で約30回/秒まで）。録画はXYのG-codeとしてエディタへ入れるか、RθZのままダウンロード、またはペン表のキャッチ／リリースへ保存できます。",
       "ペンは付けっぱなし（開始ツール1）で、色ごとのツール交換は使いません。アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。",
       "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSDへ保存します（M28/M29、ファームウェア0.5.0以降）。保存したファイルは本体の「GCODE RUN」ページで選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。",
       "このプロファイルを選ぶと、編集タブのキャンバスを 280 × 140 mm にし、上辺の中央をアームの旋回中心に合わせます（offset X −140 / Y −140、Y反転あり）。アームが届く範囲（半円の帯）をキャンバスに薄い緑で表示するので、その中に描いてください。"
     ],
-    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true, rthetaJog: true, noReload: true },
+    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true, rthetaJog: true, noReload: true, teach: true },
     deviceName: "Waveshare本体",
     sdTransferHint: "本体のmicroSDへ変換後のRθZ G-codeを保存します。保存後は本体画面のMODEで「GCODE RUN」にして、READ SD → ファイル選択 → RUN で実行できます。",
     rthetaPreset: "xl330-fixed-pen",
@@ -780,7 +781,7 @@ function init() {
   migrateSts3215DirectAxesProfile();
   if (!localStorage.getItem("plotterflow.svgOrientationV1")) { state.settings.yFlip = true; saveJSON("plotterflow.settings", state.settings); localStorage.setItem("plotterflow.svgOrientationV1", "1"); }
   $$(".tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-  bindSvg(); bindEditor(); bindSettings(); bindSerial(); bindDevelopment(); bindRthetaArmSettings(); bindRthetaPreview(); bindJobs();
+  bindSvg(); bindEditor(); bindSettings(); bindSerial(); bindDevelopment(); bindRthetaArmSettings(); bindRthetaPreview(); bindRthetaTeach(); bindJobs();
   populateSettings(); refreshLibrary(); updateEditorStats(); renderJobs();
   if (!("serial" in navigator)) log("Web SerialはChrome/EdgeのHTTPSまたはlocalhostで利用できます。", "rx");
   installLocalTestBridge();
@@ -1222,6 +1223,7 @@ function renderRthetaArmSettings() {
   const card = $("#rthetaArmSettings");
   if (card) card.hidden = !isRthetaArmProfile();
   renderRthetaPenList();
+  renderRthetaTeach();
   renderRthetaPreview();
   window.PlotterFlowDrawing?.refresh?.();
 }
@@ -1342,6 +1344,136 @@ function drawRthetaPreview(svg, moves, limits, tcp, view) {
     (joint ? "" : `<circle cx="0" cy="0" r="${(pad * 0.25).toFixed(3)}" fill="#33434b"/>`) +
     paths.map(p => polyline(p.points, p.type === "draw" ? 'stroke="#087985" stroke-width="1.6"' : 'stroke="#df8a32" stroke-width="1" stroke-dasharray="4 3"')).join("") +
     (start ? `<circle cx="${start.x.toFixed(3)}" cy="${start.y.toFixed(3)}" r="${(pad * 0.2).toFixed(3)}" fill="#d02f52"/>` : "");
+}
+// ダイレクトティーチング（開発中）: トルクOFFのアームを手で動かし、@PF1 STATE を一定間隔で読んで記録する。
+// 解析・間引き・G-code化は rtheta-teach.js。ここは画面と通信だけを受け持つ。
+const teachState = { recording: false, samples: [], points: [], lines: [] };
+function rthetaTeachAvailable() { return !!(state.developmentMode && activeControllerProfile().capabilities?.teach); }
+function teachOptions() {
+  return { toleranceMm: +$("#teachTolerance").value || 0.5, penDownZ: +$("#teachPenDownZ").value, safeZ: +$("#teachSafeZ").value };
+}
+function teachConfig() { try { return window.PlotterFlowRthetaArm.normalizeConfig(rthetaArmConfigSource()); } catch { return null; } }
+function teachTcp(config) {
+  const tool = config?.tools.get(Math.max(0, Math.trunc(+state.settings.rthetaArmStartTool || 0))) || (config ? [...config.tools.values()][0] : null);
+  return tool ? tool.tcp : { radial: 0, lateral: 0 };
+}
+function renderRthetaTeach() {
+  const card = $("#rthetaTeachCard"); if (!card) return;
+  card.hidden = !rthetaTeachAvailable();
+  const recording = teachState.recording, ready = !recording && teachState.points.length > 1;
+  ["#teachToEditor", "#teachDownload", "#teachToPickup", "#teachToRelease"].forEach(selector => { $(selector).disabled = !ready; });
+  $("#teachStart").disabled = recording;
+  $("#teachStop").disabled = !recording;
+  $("#teachDiscard").disabled = recording || !teachState.samples.length;
+  $("#rthetaTeachState").textContent = recording ? `録画中 ${teachState.samples.length}点` : teachState.samples.length ? `録画済み ${teachState.samples.length}点` : "停止中";
+}
+function drawTeach() {
+  const config = teachConfig(), svg = $("#teachSvg"); if (!config || !svg) return;
+  const penDownZ = teachOptions().penDownZ;
+  const points = teachState.recording ? teachState.samples.map(p => ({ ...p, down: p.z <= penDownZ })) : teachState.points;
+  const moves = [];
+  for (let i = 1; i < points.length; i++) {
+    moves.push({ type: points[i].down && points[i - 1].down ? "draw" : "travel", from: { r: points[i - 1].r, theta: points[i - 1].theta }, to: { r: points[i].r, theta: points[i].theta } });
+  }
+  drawRthetaPreview(svg, moves, config.limits, teachTcp(config), "top");
+}
+function buildTeach() {
+  const teach = window.PlotterFlowRthetaTeach, options = teachOptions(), result = $("#teachResult");
+  teachState.points = teach.simplify(teachState.samples, options);
+  teachState.lines = teachState.points.length > 1 ? teach.toRthetaGcode(teachState.points, options) : [];
+  $("#teachCode").value = teachState.lines.join("\n");
+  const outside = teach.countOutside(teachState.points, teachConfig()?.limits);
+  result.classList.toggle("error", outside > 0);
+  result.textContent = !teachState.samples.length ? "" :
+    `記録 ${teachState.samples.length}点 → 間引き後 ${teachState.points.length}点（${teachState.lines.length}行）` +
+    (outside ? `。可動範囲の外が ${outside}点あります（送るとファームが拒否します）` : "");
+  drawTeach(); renderRthetaTeach();
+}
+function teachErrorText(message) {
+  if (/leader_reference_required/.test(message)) return "基準がありません。本体でCALZERO（基準姿勢 R100・θ90・Z0）をしてください";
+  if (/leader_scan_ids/.test(message)) return "サーボが見つかりません。給電を確認して「初期化」（SCAN）してください";
+  if (/leader_torque_must_be_off/.test(message)) return "トルクがONのままです";
+  return message;
+}
+async function startTeach() {
+  if (!state.writer) return toast("先にSerial接続してください");
+  if (state.sending || state.jogging || state.sdManagementActive) return toast("送信・ジョグ・SD操作が終わってから録画してください");
+  if (teachState.samples.length && !confirm("前の録画を消して、新しく録画しますか？")) return;
+  if (!confirm("全軸のトルクを切って録画を始めます。アームを手で支えてからOKを押してください。")) return;
+  try { await sendLineAndWait("M18", false); }
+  catch (error) { return toast(`トルクOFFに失敗しました: ${error.message}`); }
+  Object.assign(teachState, { recording: true, samples: [], points: [], lines: [] });
+  $("#teachCode").value = ""; $("#teachResult").textContent = ""; $("#teachResult").classList.remove("error");
+  renderRthetaTeach();
+  const interval = Math.min(1000, Math.max(20, +$("#teachInterval").value || 50));
+  let lastDraw = 0;
+  while (teachState.recording && state.writer) {
+    const started = performance.now();
+    state.teachLastState = null;
+    try { await sendLineAndWait("@PF1 STATE", false); }
+    catch (error) {
+      teachState.recording = false;
+      const text = teachErrorText(error.message);
+      log(`録画を止めました: ${text}`, "rx"); toast(`録画を止めました: ${text}`);
+      break;
+    }
+    const sample = state.teachLastState;
+    if (sample) {
+      teachState.samples.push({ ...sample, t: Date.now() });
+      $("#teachLive").textContent = `R ${fmt(sample.r)} mm / θ ${fmt(sample.theta)}° / Z ${fmt(sample.z)} mm`;
+      if (performance.now() - lastDraw > 200) { drawTeach(); renderRthetaTeach(); lastDraw = performance.now(); }
+    }
+    const wait = interval - (performance.now() - started);
+    if (wait > 0) await sleep(wait);
+  }
+  teachState.recording = false;
+  buildTeach();
+}
+function stopTeach() { teachState.recording = false; }
+function discardTeach() {
+  if (!confirm("録画を破棄しますか？")) return;
+  Object.assign(teachState, { recording: false, samples: [], points: [], lines: [] });
+  $("#teachCode").value = ""; $("#teachResult").textContent = ""; $("#teachLive").textContent = "R — / θ — / Z —";
+  drawTeach(); renderRthetaTeach();
+}
+function teachFileStem() {
+  const d = new Date(), pad = n => String(n).padStart(2, "0");
+  return `teach-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+function teachToEditor() {
+  const config = teachConfig(); if (!config) return toast("アーム設定(JSON)が読めません");
+  const lines = window.PlotterFlowRthetaTeach.toXyGcode(teachState.points, window.PlotterFlowRthetaArm.poseToXy, teachTcp(config), teachOptions());
+  state.currentId = null; state.previewNormalizeY = false;
+  $("#gcodeName").value = `${teachFileStem()}.gcode`; $("#gcodeEditor").value = lines.join("\n");
+  updateEditorStats(); renderGcodePreview(); switchTab("gcode");
+  toast("録画をXYのG-codeとしてエディタへ入れました");
+}
+function teachDownload() {
+  const blob = new Blob([teachState.lines.join("\n") + "\n"], { type: "text/plain" }), a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `${teachFileStem()}-rtheta.gcode`; a.click(); URL.revokeObjectURL(a.href);
+}
+function teachToPen(field) {
+  const number = Math.max(1, Math.trunc(+$("#teachPenNumber").value || 1));
+  const code = window.PlotterFlowRthetaTeach.toRthetaGcode(teachState.points, { ...teachOptions(), mode: "motion" }).join("\n");
+  const pens = rthetaPens().map(pen => ({ ...pen }));
+  let pen = pens.find(entry => +entry.number === number);
+  const label = field === "pickup" ? "キャッチ" : "リリース";
+  if (pen?.[field] && !confirm(`ペン${number} の${label}G-codeを上書きしますか？`)) return;
+  if (!pen) { pen = { number, pickup: "", release: "" }; pens.push(pen); pens.sort((a, b) => a.number - b.number); }
+  pen[field] = code;
+  saveRthetaPens(pens); renderRthetaPenList();
+  toast(`ペン${number} の${label}へ保存しました（設定の「RθZアーム」欄）`);
+}
+function bindRthetaTeach() {
+  $("#teachStart")?.addEventListener("click", () => { void startTeach(); });
+  $("#teachStop")?.addEventListener("click", stopTeach);
+  $("#teachDiscard")?.addEventListener("click", discardTeach);
+  $("#teachToEditor")?.addEventListener("click", teachToEditor);
+  $("#teachDownload")?.addEventListener("click", teachDownload);
+  $("#teachToPickup")?.addEventListener("click", () => teachToPen("pickup"));
+  $("#teachToRelease")?.addEventListener("click", () => teachToPen("release"));
+  ["#teachTolerance", "#teachPenDownZ", "#teachSafeZ"].forEach(selector => $(selector)?.addEventListener("change", () => { if (!teachState.recording && teachState.samples.length) buildTeach(); }));
+  renderRthetaTeach();
 }
 function bindRthetaPreview() {
   document.querySelectorAll("[data-rtheta-view]").forEach(button => button.addEventListener("click", () => {
@@ -1588,6 +1720,8 @@ function handleSerialLine(line) {
   if (!text) return;
   state.lastReceivedLine = text;
   if (/^<.*>$/.test(text)) { parseControllerStatus(text); return; }
+  const leaderState = window.PlotterFlowRthetaTeach?.parseStateLine(text);
+  if (leaderState) { state.teachLastState = leaderState; return; }
   if (text === "[SDLIST:BEGIN]") {
     state.sdFiles = [];
     state.sdListReceiving = true;
