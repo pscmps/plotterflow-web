@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="simulation.css">
   <link rel="stylesheet" href="simulation-load.css?v=20260711-2">
   <link rel="stylesheet" href="help.css">
-  <link rel="stylesheet" href="rtheta-preview.css?v=20261130-1">
+  <link rel="stylesheet" href="rtheta-preview.css?v=20261130-2">
 </head>
 <body>
   <header class="app-header">
@@ -217,8 +217,8 @@
             <h3 id="serialSendTitle">G-code送信</h3>
             <label id="serialSourceLabel">送信対象<select id="serialSource"><option value="editor">現在のエディタ</option></select></label>
             <div id="serialDestinationGroup" class="serial-destination" hidden>
-              <label>M5Stack操作モード<select id="m5OperationMode"><option value="normal">通常操作</option><option value="sd-manager">SDカード管理</option></select></label>
-              <label id="serialDestinationLabel">送信先<select id="serialDestination"><option value="execute">コントローラーで実行</option><option value="sd">M5Stack SDカードへ保存</option></select></label>
+              <label><span id="deviceOperationModeLabel">M5Stack操作モード</span><select id="m5OperationMode"><option value="normal">通常操作</option><option value="sd-manager">SDカード管理</option></select></label>
+              <label id="serialDestinationLabel">送信先<select id="serialDestination"><option value="execute">コントローラーで実行</option><option value="sd" id="sdDestinationOption">M5Stack SDカードへ保存</option></select></label>
               <label id="sdFilenameLabel" hidden>SDファイル名<input id="sdFilename" value="untitled.gcode" maxlength="48" inputmode="latin" spellcheck="false"></label>
               <p id="sdTransferHint" class="muted" hidden>M5StackをUSB SERIALモードにして転送します。完了後、SD CARDモードから実行できます。</p>
             </div>
@@ -262,7 +262,7 @@
                 <button class="jog-button jog-down" data-jog-axis="Y" data-jog-sign="1" aria-label="Y下方向"><span>↓</span><small>Y↓</small></button>
               </div>
               <div class="jog-options">
-                <div id="stsZJogControls" class="sts-z-jog-controls" hidden><button data-jog-axis="Z" data-jog-sign="-1" data-jog-degrees="5">Z −5°</button><button data-jog-axis="Z" data-jog-sign="1" data-jog-degrees="5">Z +5°</button></div>
+                <div id="stsZJogControls" class="sts-z-jog-controls" hidden><button id="zJogMinus" data-jog-axis="Z" data-jog-sign="-1" data-jog-degrees="5">Z −5°</button><button id="zJogPlus" data-jog-axis="Z" data-jog-sign="1" data-jog-degrees="5">Z +5°</button></div>
                 <label><span id="jogStepLabel">移動量</span><select id="jogStep"><option value="0.15625">0.15625 mm</option><option value="0.625">0.625 mm</option><option value="0.1">0.1 mm</option><option value="1" selected>1 mm</option><option value="2.5">2.5 mm</option><option value="10">10 mm</option><option value="40">40 mm</option><option value="50">50 mm</option></select></label>
                 <label><span id="jogFeedLabel">速度</span><input id="jogFeed" type="number" min="1" max="50000" step="1" value="1000"><span id="jogFeedUnit">mm/min</span></label>
                 <div class="jog-command-preview" id="jogCommandPreview">$J=G91 G21 X±1 F1000</div>
@@ -514,6 +514,10 @@
           <label>開始時のツール番号（0＝なし）<input name="rthetaArmStartTool" type="number" min="0" max="16" step="1"></label>
           <label>アーム設定 (JSON)<textarea name="rthetaArmConfig" class="code" rows="14" spellcheck="false"></textarea></label>
           <button type="button" id="rthetaArmDefaults">初期値（仮値）を入れる</button><button type="button" id="rthetaArmCheck">エディタのG-codeで変換を確認</button><button type="button" id="rthetaArmDownload">変換後G-codeをダウンロード</button><p id="rthetaArmStatus" class="status"></p>
+          <h3>ペン交換のG-code（ペン番号ごと）</h3>
+          <p class="muted">ペンをつかむ（キャッチ）・離す（リリース）動作を、RθZの直接指令（<code>X=R mm / Y=θ° / Z=Z mm</code>）のG-codeで保存しておきます。今は保存だけで、送信や変換にはまだ使いません。</p>
+          <div id="rthetaPenList" class="rtheta-pen-list"></div>
+          <button type="button" id="rthetaPenAdd">ペンを追加</button>
         </article>
         <article id="stsDirectAxesSettings" class="card" hidden><h2>STS3215 直結軸</h2>
           <p class="muted">XYZごとにサーボIDと1 mmあたりのpulse数を指定します。初期値128 pulse/mmでは32 mmが1回転です。</p>
