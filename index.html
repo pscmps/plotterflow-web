@@ -96,7 +96,7 @@
           </section>
           <hr>
           <h2>キャンバス</h2>
-          <label>プリセット<select id="drawingCanvasPreset"><option value="30x30">30 × 30 mm</option><option value="100x100">100 × 100 mm</option><option value="150x150">150 × 150 mm</option><option value="200x200">200 × 200 mm</option><option value="297x210">297 × 210 mm</option><option value="custom">カスタム</option></select></label>
+          <label>プリセット<select id="drawingCanvasPreset"><option value="30x30">30 × 30 mm</option><option value="100x100">100 × 100 mm</option><option value="150x150">150 × 150 mm</option><option value="200x200">200 × 200 mm</option><option value="297x210">297 × 210 mm</option><option value="100x60">100 × 60 mm（Rθアーム XL330）</option><option value="custom">カスタム</option></select></label>
           <div class="inline compact-inputs"><label>幅 (mm)<input id="drawingWidth" type="number" min="1" max="2000" value="30"></label><label>高さ (mm)<input id="drawingHeight" type="number" min="1" max="2000" value="30"></label></div>
           <label>星の頂点数<input id="drawingStarPoints" type="number" min="3" max="24" value="5"></label>
           <label>線の単純化 (mm)<input id="drawingSimplify" type="number" min="0" max="10" step="0.05" value="0.2"></label>
@@ -555,7 +555,7 @@
   <script src="rtheta-arm.js?v=20261117-1"></script>
   <script src="app.js?v=20260928-1"></script>
   <script src="vendor/opentypejs/opentype.min.js"></script>
-  <script src="drawing.js?v=20261116-2"></script>
+  <script src="drawing.js?v=20261130-1"></script>
   <script>
     (() => {
       let simulationStarted = false;
