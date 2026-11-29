@@ -153,6 +153,7 @@ const CONTROLLER_PROFILES = {
       "Stopは0x85で先読み中の移動を破棄してペンを上げます。切断時はM18でトルクを切ります。"
     ],
     capabilities: { statusPolling: false, microPython: true, fileUpload: true, sdUpload: true, sdManagement: true },
+    deviceName: "ボード",
     settings: {
       baudrate: 115200, header: "G21\nG90", footer: "G0 Z1\nM400",
       penUpCommand: "G0 Z1", penDownCommand: "G1 Z0",
@@ -252,12 +253,15 @@ const CONTROLLER_PROFILES = {
       "初期化で SCAN・M17（3軸をその場で保持してトルクON）・G90 を送ります。届かない移動は error:move_not_reached で止まり、トルク不足の目安になります。",
       "停止（0x85）はトルクを入れたままその場で保持します。本体のSTOPはトルクOFFです。",
       "サーボの外部5V（PD電源など）が落ちると全軸が応答しなくなります。初期化でSCANエラーになったら、まず給電を確認してください。",
-      "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。",
+      "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。ジョグ（←→でR mm、↑↓でθ°、Zボタン±1 mm）はファーム0.6.0以降の $J=G91 で動きます。ファームはR 60〜140 mm・θ 0〜180°・Z −5〜20 mmの外を拒否します。",
+      "設定の「RθZアーム」欄に、ペン番号ごとのキャッチ／リリースG-codeを保存できます（今は保存だけで、送信や変換には使いません）。リロード動作はこのプロファイルでは使いません。",
       "ペンは付けっぱなし（開始ツール1）で、色ごとのツール交換は使いません。アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。",
       "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSDへ保存します（M28/M29、ファームウェア0.5.0以降）。保存したファイルは本体の「GCODE RUN」ページで選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。",
       "このプロファイルを選ぶと、編集タブのキャンバスを 280 × 140 mm にし、上辺の中央をアームの旋回中心に合わせます（offset X −140 / Y −140、Y反転あり）。アームが届く範囲（半円の帯）をキャンバスに薄い緑で表示するので、その中に描いてください。"
     ],
-    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true },
+    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true, rthetaJog: true, noReload: true },
+    deviceName: "Waveshare本体",
+    sdTransferHint: "本体のmicroSDへ変換後のRθZ G-codeを保存します。保存後は本体画面のMODEで「GCODE RUN」にして、READ SD → ファイル選択 → RUN で実行できます。",
     rthetaPreset: "xl330-fixed-pen",
     // 編集タブのキャンバスを、アームが届く半円の帯（R60〜140 mm、θ0〜180°）が全部入る大きさにする。
     // キャンバスの上辺中央が旋回中心（X0 Y0）、キャンバスは X −140〜140 mm、Y −140〜0 mm。
@@ -394,7 +398,7 @@ const DEFAULTS = {
   baseDelay: 0.1, delayPer100: 0.1, maxDelay: 1,
   travelFeed: 500, drawFeed: 500, sampleInterval: 0.5,
   scale: 1, offsetX: 0, offsetY: 0, yFlip: true,
-  optimization: "overlap_up", downLeadDistance: 5, requiredPenDownTime: 0.1, toolChangeByColor: false, rthetaArmConfig: "", rthetaArmStartTool: 0,
+  optimization: "overlap_up", downLeadDistance: 5, requiredPenDownTime: 0.1, toolChangeByColor: false, rthetaArmConfig: "", rthetaArmStartTool: 0, rthetaPens: [],
   baudrate: 115200, jogStep: 1, jogFeed: 1000, jogAutoDisable: false, header: "G21\nG90", footer: "",
   okTimeoutMs: 15000, stopStrategy: "hold-pen-up", initializeCommand: "", disconnectCommand: "",
   stsAxisXId: 2, stsAxisYId: 3, stsAxisZId: 1,
@@ -1217,6 +1221,7 @@ async function sendJobProgram(code, options) {
 function renderRthetaArmSettings() {
   const card = $("#rthetaArmSettings");
   if (card) card.hidden = !isRthetaArmProfile();
+  renderRthetaPenList();
   renderRthetaPreview();
   window.PlotterFlowDrawing?.refresh?.();
 }
@@ -1376,7 +1381,40 @@ function checkRthetaArmConversion(download = false) {
     return null;
   }
 }
+// ペン番号ごとのキャッチ／リリースG-code（保存のみ。使い方は後で決める）。
+function rthetaPens() { return Array.isArray(state.settings.rthetaPens) ? state.settings.rthetaPens : []; }
+function saveRthetaPens(pens) { state.settings.rthetaPens = pens; saveJSON("plotterflow.settings", state.settings); }
+function renderRthetaPenList() {
+  const host = $("#rthetaPenList"); if (!host) return;
+  const pens = rthetaPens();
+  if (!pens.length) { host.innerHTML = '<p class="muted">まだありません。「ペンを追加」で行を作ります。</p>'; return; }
+  host.innerHTML = pens.map((pen, index) => `<div class="rtheta-pen" data-index="${index}">
+    <div class="rtheta-pen-head"><label>ペンNo.<input data-pen-field="number" type="number" min="1" max="99" step="1" value="${escapeHtml(String(pen.number ?? index + 1))}"></label><button type="button" class="danger" data-pen-remove>削除</button></div>
+    <label>キャッチ（つかむ）G-code<textarea data-pen-field="pickup" class="code" rows="5" spellcheck="false">${escapeHtml(pen.pickup || "")}</textarea></label>
+    <label>リリース（離す）G-code<textarea data-pen-field="release" class="code" rows="5" spellcheck="false">${escapeHtml(pen.release || "")}</textarea></label>
+  </div>`).join("");
+}
+function bindRthetaPenList() {
+  const host = $("#rthetaPenList"); if (!host) return;
+  host.addEventListener("input", event => {
+    const row = event.target.closest(".rtheta-pen"), field = event.target.dataset.penField; if (!row || !field) return;
+    const pens = rthetaPens().map(pen => ({ ...pen })), pen = pens[+row.dataset.index]; if (!pen) return;
+    pen[field] = field === "number" ? Math.max(1, Math.trunc(+event.target.value || 1)) : event.target.value;
+    saveRthetaPens(pens);
+  });
+  host.addEventListener("click", event => {
+    if (!event.target.matches("[data-pen-remove]")) return;
+    const row = event.target.closest(".rtheta-pen"), pens = rthetaPens().slice(), pen = pens[+row.dataset.index];
+    if (!pen || !confirm(`ペン${pen.number} のG-codeを削除しますか？`)) return;
+    pens.splice(+row.dataset.index, 1); saveRthetaPens(pens); renderRthetaPenList();
+  });
+  $("#rthetaPenAdd")?.addEventListener("click", () => {
+    const pens = rthetaPens().slice(), next = pens.reduce((max, pen) => Math.max(max, +pen.number || 0), 0) + 1;
+    pens.push({ number: next, pickup: "", release: "" }); saveRthetaPens(pens); renderRthetaPenList();
+  });
+}
 function bindRthetaArmSettings() {
+  bindRthetaPenList();
   $("#rthetaArmCheck")?.addEventListener("click", () => checkRthetaArmConversion(false));
   $("#rthetaArmDownload")?.addEventListener("click", () => checkRthetaArmConversion(true));
   $("#rthetaArmDefaults")?.addEventListener("click", () => {
@@ -1455,6 +1493,11 @@ function updateSerialDestinationUi() {
   if (!group) return;
   const supported = supportsSdUpload();
   group.hidden = !supported;
+  // 表示名はプロファイルの本体名に合わせる（未指定は従来どおりM5Stack）。
+  const profile = activeControllerProfile(), deviceName = profile.deviceName || "M5Stack";
+  $("#deviceOperationModeLabel").textContent = `${deviceName}の操作モード`;
+  $("#sdDestinationOption").textContent = `${deviceName}のSDカードへ保存`;
+  $("#sdTransferHint").textContent = profile.sdTransferHint || "M5StackをUSB SERIALモードにして転送します。完了後、SD CARDモードから実行できます。";
   const mode = $("#m5OperationMode");
   if (!supportsSdManagement()) mode.value = "normal";
   const managerSelected = supportsSdManagement() && mode.value === "sd-manager";
@@ -1851,6 +1894,37 @@ const XL330_TEST_JOG_STEPS = [0.015625, 0.0625, 0.25, 1, 2];
 const STS3215_TEST_JOG_STEPS = [11.25, 45, 90, 180, 360, 720, 1080, 1800, 2520];
 function isXl330TestJog() { return activeControllerProfile().capabilities?.jogCommand === "xl330-test"; }
 function isSts3215TestJog() { return activeControllerProfile().capabilities?.jogCommand === "sts3215-test"; }
+function isRthetaJog() { return activeControllerProfile().capabilities?.rthetaJog === true; }
+function setZJogButtons(step, unit) {
+  [["#zJogMinus", -1], ["#zJogPlus", 1]].forEach(([selector, sign]) => {
+    const button = $(selector); if (!button) return;
+    button.dataset.jogDegrees = String(step);
+    button.textContent = `Z ${sign < 0 ? "−" : "+"}${step}${unit}`;
+  });
+}
+// RθZアーム: ファーム0.6.0以降の $J=G91（X=R mm / Y=θ° / Z=Z mm の相対移動）でジョグする。
+function updateRthetaJogUi() {
+  $("#jogTitle").textContent = "RθZジョグ（X=R / Y=θ）";
+  $("#jogHint").textContent = "←→でR（mm）、↑↓でθ（°）、Zボタンでペン高さ。先に初期化（SCAN・M17）。STOPは0x85でその場に保持";
+  $("#jogUnitLabel").textContent = "mm / °";
+  $("#jogStepLabel").textContent = "移動量（R mm・θ °）";
+  $("#jogCoordinates").hidden = true;
+  $("#stsZJogControls").hidden = false;
+  setZJogButtons(1, " mm");
+  ['[data-command="$$"]', '[data-command="$X"]'].forEach(selector => { $(selector).disabled = true; });
+  $$('[data-jog-axis="Y"]').forEach(button => { button.disabled = false; });
+  $(".keyboard-jog-toggle").title = "矢印キー: ←→でR、↑↓でθ";
+  [
+    ['[data-jog-axis="X"][data-jog-sign="1"]', "R+", "R 伸ばす"],
+    ['[data-jog-axis="X"][data-jog-sign="-1"]', "R−", "R 縮める"],
+    ['[data-jog-axis="Y"][data-jog-sign="-1"]', "θ−", "θ 小さく"],
+    ['[data-jog-axis="Y"][data-jog-sign="1"]', "θ+", "θ 大きく"]
+  ].forEach(([selector, label, aria]) => {
+    const button = $(selector), small = $(`${selector} small`);
+    if (small) small.textContent = label;
+    if (button) button.setAttribute("aria-label", aria);
+  });
+}
 function updateSts3215JogProfileUi() {
   const stepSelect = $("#jogStep"), feed = $("#jogFeed");
   if (stepSelect.dataset.mode !== "sts3215-test") {
@@ -1872,6 +1946,7 @@ function updateSts3215JogProfileUi() {
   ['[data-command="$$"]', '[data-command="$X"]'].forEach(selector => { $(selector).disabled = true; });
   $('[data-command="?"]').disabled = true;
   $("#stsZJogControls").hidden = false;
+  setZJogButtons(5, "°");
   $(".keyboard-jog-toggle").title = `矢印キーでXY、W/SキーでID ${state.settings.stsAxisZId}(Z)を選択角度だけ安全JOG`;
   $("#keyboardJogLabel").textContent = "矢印＋W/S";
   feed.min = "3400"; feed.max = "3400"; feed.value = "3400"; feed.disabled = true;
@@ -1932,6 +2007,9 @@ function updateJogProfileUi() {
   if (down) down.textContent = "Y↓";
   if (upButton) upButton.setAttribute("aria-label", "Y上方向");
   if (downButton) downButton.setAttribute("aria-label", "Y下方向");
+  if (!testMode && isRthetaJog()) updateRthetaJogUi();
+  // リロード動作を使わないプロファイルでは押せないようにする。
+  if (!testMode) $("#reloadButton").disabled = activeControllerProfile().capabilities?.noReload === true;
 }
 function populateJogSettings() {
   updateJogProfileUi();
@@ -1949,6 +2027,10 @@ function updateJogPreview() {
     const pulses = Math.round(step * 4096 / 360);
     const zPulses = Math.round(5 * 4096 / 360);
     $("#jogCommandPreview").textContent = `XY: ID${state.settings.stsAxisXId}/ID${state.settings.stsAxisYId} ±${pulses} pulse | Z: ID${state.settings.stsAxisZId} ±${zPulses} pulse`;
+    return;
+  }
+  if (isRthetaJog()) {
+    $("#jogCommandPreview").textContent = `$J=G91 G21 X±${fmt(step)}（R mm）/ Y±${fmt(step)}（θ°）/ Z±1 F${fmt(feed)}`;
     return;
   }
   $("#jogCommandPreview").textContent = isXl330TestJog()
@@ -2022,7 +2104,8 @@ async function sendJog(axis, sign, degreesOverride = null) {
     successText = `${distance > 0 ? "+" : ""}${fmt(distance)}回転（Torque OFF）`;
   } else {
     command=`$J=G91 G21 ${axis}${fmt(distance)} F${fmt(state.settings.jogFeed)}`;
-    successText=`${axis} ${distance>0?"+":""}${fmt(distance)} mm`;
+    const rthetaName = { X: "R", Y: "θ", Z: "Z" }[axis], rthetaUnit = axis === "Y" ? "°" : " mm";
+    successText = isRthetaJog() ? `${rthetaName} ${distance>0?"+":""}${fmt(distance)}${rthetaUnit}` : `${axis} ${distance>0?"+":""}${fmt(distance)} mm`;
   }
   state.jogging=true;
   try { await sendLineAndWait(command, false); toast(successText); }
