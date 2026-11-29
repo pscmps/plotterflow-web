@@ -447,6 +447,10 @@
     if (width === editor.document.canvas.widthMm && height === editor.document.canvas.heightMm) return;
     editor.document.canvas = { widthMm: width, heightMm: height }; editor.selected = -1; syncPreset(); commit("キャンバス変更"); renderDrawing();
   }
+  // プロファイル（Rθアームなど）から、描ける範囲に合わせたキャンバスへ切り替える。
+  if (typeof window !== "undefined") window.PlotterFlowDrawing = Object.assign(window.PlotterFlowDrawing || {}, {
+    setCanvasSize(width, height) { $d("#drawingWidth").value = width; $d("#drawingHeight").value = height; changeCanvasSize(); }
+  });
   function populateDrawingControls() {
     const c = editor.document.canvas; $d("#drawingWidth").value = c.widthMm; $d("#drawingHeight").value = c.heightMm; $d("#drawingName").value = editor.name; syncPreset();
   }

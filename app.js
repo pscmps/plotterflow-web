@@ -254,17 +254,23 @@ const CONTROLLER_PROFILES = {
       "サーボの外部5V（PD電源など）が落ちると全軸が応答しなくなります。初期化でSCANエラーになったら、まず給電を確認してください。",
       "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。",
       "ペンは付けっぱなし（開始ツール1）で、色ごとのツール交換は使いません。アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。",
-      "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSDへ保存します（M28/M29、ファームウェア0.5.0以降）。保存したファイルは本体の「GCODE RUN」ページで選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。"
+      "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSDへ保存します（M28/M29、ファームウェア0.5.0以降）。保存したファイルは本体の「GCODE RUN」ページで選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。",
+      "このプロファイルを選ぶと、編集タブのキャンバスを 100 × 60 mm にして、アームの手前の届く範囲（X −50〜50 mm、Y −125〜−65 mm）へ置きます（offset X −50 / Y −125、Y反転あり）。キャンバスの上辺がアームの旋回中心側です。"
     ],
     capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true },
     rthetaPreset: "xl330-fixed-pen",
+    // 編集タブのキャンバスをこの大きさにして、アームの手前（旋回中心から離れた側）の届く範囲へ置く。
+    // X −50〜50 mm、Y −125〜−65 mm（中心 0, −95）。四隅でも R≦135 mm、旋回中心側の中央で R≧65 mm。
+    drawingCanvas: { widthMm: 100, heightMm: 60 },
     settings: {
       baudrate: 115200, header: "G90", footer: "",
       penUpCommand: "G0 Z5", penDownCommand: "G1 Z0",
       okTimeoutMs: 60000, stopStrategy: "cancel-pen-up", rthetaArmStartTool: 1, toolChangeByColor: false,
       initializeCommand: "SCAN\nM17\nG90", disconnectCommand: "M18", jogAutoDisable: false,
       penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
-      optimization: "off", yFlip: false
+      optimization: "off", scale: 1, offsetX: -50, offsetY: -125,
+      // 上から見て鏡像にならないよう、SVGの下向きYを反転する（キャンバス上辺が旋回中心側）。
+      yFlip: true
     }
   },
   custom: {
@@ -1149,6 +1155,9 @@ function applyControllerProfile(profileId) {
   if (previousProfile === "pico2-drv8835-planar" && profileId !== previousProfile && state.positionTelemetryEnabled) void setPositionTelemetryEnabled(false);
   state.settings.controllerProfile = profileId;
   if (profile.settings) Object.assign(state.settings, profile.settings);
+  if (profile.drawingCanvas && window.PlotterFlowDrawing?.setCanvasSize) {
+    window.PlotterFlowDrawing.setCanvasSize(profile.drawingCanvas.widthMm, profile.drawingCanvas.heightMm);
+  }
   populateSettings();
   saveJSON("plotterflow.settings", state.settings);
   $("#settingsStatus").textContent = `${profile.label}を反映しました。必要に応じて各値を調整して保存してください。`;

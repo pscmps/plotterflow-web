@@ -97,6 +97,29 @@ for (const view of ["top", "fit", "joint"]) {
 }
 if (shots.top === shots.fit) fail("fit view must zoom", shots);
 
+// 3b. プロファイルでキャンバスが 100×60 mm になり、キャンバス全体に描いた非対称の「F」が
+//     届く範囲に収まり、上から見て鏡像にならない（縦棒が左、横棒が右へ伸びる。上辺が旋回中心側）。
+const canvas = await evaluate(`({ width: document.querySelector('#drawingWidth').value, height: document.querySelector('#drawingHeight').value, preset: document.querySelector('#drawingCanvasPreset').value, s: (({ offsetX, offsetY, yFlip, scale }) => ({ offsetX, offsetY, yFlip, scale }))(window.state.settings) })`);
+if (canvas.width !== "100" || canvas.height !== "60" || canvas.preset !== "100x60" || canvas.s.offsetX !== -50 || canvas.s.offsetY !== -125 || canvas.s.yFlip !== true) fail("arm canvas", canvas);
+const letterF = await evaluate(`(() => {
+  // キャンバス座標（mm、Yは下向き）。縦棒 x=0、上の横棒 y=0、中の横棒 y=30。四隅いっぱいまで使う。
+  window.PlotterFlow.generateFromPaths([[{x:0,y:60},{x:0,y:0},{x:100,y:0}], [{x:0,y:30},{x:60,y:30}]], 'f.json');
+  const code = document.querySelector('#gcodeEditor').value;
+  const pts = code.split('\\n').map(l => l.match(/^G1 X(-?[\\d.]+) Y(-?[\\d.]+)/)).filter(Boolean).map(m => ({ x: +m[1], y: +m[2] }));
+  renderRthetaPreview();
+  return { pts, status: document.querySelector('#rthetaPreviewStatus').textContent, error: document.querySelector('#rthetaPreviewStatus').classList.contains('error') };
+})()`);
+const xs = letterF.pts.map(p => p.x), ys = letterF.pts.map(p => p.y);
+if (letterF.error || Math.min(...xs) < -50.01 || Math.max(...xs) > 50.01 || Math.min(...ys) < -125.01 || Math.max(...ys) > -64.99) fail("F inside reach", { status: letterF.status, xs: [Math.min(...xs), Math.max(...xs)], ys: [Math.min(...ys), Math.max(...ys)] });
+// 上の横棒（キャンバス y=0）は旋回中心側 = 機械Y最大（−65）。中の横棒は x=−50〜10 で Y=−95。
+const topBar = letterF.pts.filter(p => Math.abs(p.y + 65) < 0.01), midBar = letterF.pts.filter(p => Math.abs(p.y + 95) < 0.01);
+if (!topBar.some(p => Math.abs(p.x - 50) < 0.01) || !midBar.some(p => Math.abs(p.x - 10) < 0.01)) fail("F orientation", letterF.pts);
+if (shotDir) {
+  const rect = await evaluate(`(() => { document.querySelector('[data-rtheta-view="top"]').click(); const card = document.querySelector('#rthetaPreviewCard'); card.scrollIntoView(); const r = card.getBoundingClientRect(); return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height }; })()`);
+  const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { ...rect, scale: 1 } });
+  (await import("node:fs")).writeFileSync(`${shotDir}/rtheta-preview-canvas-f.png`, Buffer.from(image.data, "base64"));
+}
+
 // 4. 可動範囲の外は、エラー表示になって図とコードが空になる。
 await setEditor("G90\nG0 X0 Y-300 Z5"); await delay(400);
 const bad = await evaluate(cardState);
