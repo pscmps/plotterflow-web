@@ -136,4 +136,27 @@ assert.throws(() => arm.normalizeConfig(broken(c => { c.drawStepMm = 0; })), /dr
 assert.throws(() => arm.normalizeConfig("{ not json"), SyntaxError);
 assert.equal(arm.normalizeConfig("").tools.size, 2);
 
+// 8. XL330固定ペン設定: ラックなし、開始ツール1で描け、T<n> M6 は拒否する。
+const xl = arm.normalizeConfig(arm.XL330_FIXED_PEN_CONFIG);
+assert.equal(xl.tools.get(1).rack, null);
+assert.equal(arm.PRESETS["xl330-fixed-pen"], arm.XL330_FIXED_PEN_CONFIG);
+const square = arm.convertProgram(
+  "G90\nG0 X-10 Y-110 Z5\nG1 Z0\nG1 X10 Y-110\nG1 X10 Y-90\nG1 X-10 Y-90\nG1 X-10 Y-110\nG0 Z5", xl, { startTool: 1 });
+assert.equal(square.stats.toolChanges, 0);
+assert.equal(square.stats.drawSegments, 80);
+for (const line of square.sendLines.filter(text => /^G[01] X/.test(text))) {
+  const r = Number(line.match(/X(-?[\d.]+)/)[1]), theta = Number(line.match(/Y(-?[\d.]+)/)[1]);
+  assert.ok(r >= 60 && r <= 140 && theta >= 0 && theta <= 180, line);
+}
+// 基準姿勢 R100・θ90 は、ペン先オフセット0なら XY (0, -100)。
+const center = arm.poseToXy(xl.tools.get(1).tcp, 100, 90);
+near(center.x, 0, 1e-9, "xl center x"); near(center.y, -100, 1e-9, "xl center y");
+assert.throws(() => arm.convertProgram("G90\nT1 M6", xl, { startTool: 0 }), /T1 はラック未設定/);
+assert.throws(() => arm.convertProgram("G90\nT2 M6", xl, { startTool: 1 }), /T2/);
+assert.throws(() => arm.convertProgram("G90\nG0 X0 Y-170", xl, { startTool: 1 }), /可動範囲の外/);
+const mixed = arm.normalizeConfig({ ...arm.XL330_FIXED_PEN_CONFIG, tools: [
+  { number: 1, tcp: { radial: 0, lateral: 0 } },
+  { number: 2, tcp: { radial: 0, lateral: 0 }, rack: { approach: [80, 30, 15], pickup: [90, 30, 5], release: [90, 30, 8] } }] });
+assert.throws(() => arm.convertProgram("G90\nT2 M6", mixed, { startTool: 1 }), /T1 はラック未設定/);
+
 console.log("rtheta-arm-test passed");

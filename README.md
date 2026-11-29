@@ -168,6 +168,17 @@ SVG → XY G-code（エディタ・プレビューはXYのまま）
 
 ホスト確認は`node tools/rtheta-arm-test.cjs`（変換の単体テスト）と`node tools/rtheta-arm-smoke.mjs`（ブラウザ。CDP `9333`、アプリ`8765`）で行います。
 
+### RP2350-Touch-LCD-2 XL330 RθZアーム XY変換（開発中）
+
+Waveshare RP2350-Touch-LCD-2とXL330-M288×3（ID1=Z、ID2=θ、ID3=R、各軸独立）のRθZアーム用です。変換は上と同じ`rtheta-arm.js`で、ペンは付けっぱなし（開始ツール1、ツール交換なし）として扱います。
+
+- ファームウェアは`rp2350_touch_xl330`の0.4.0以降（G-code受付付き）が必要です。サーボのDATAはGP22（ピンヘッダ25番）です。
+- 最初に一度だけ、アームを基準姿勢に置いて`SCAN` → `CALZERO`を送ります。その姿勢がR100 mm・θ90°・Z0 mmになり、XY座標では(0, −100)です。
+- 初期化で`SCAN` → `M17` → `G90`を送ります。`M17`は3軸をその場で保持し、位置制御ゲインをP1500 I300 D0に設定します。
+- 描画中のXY移動は止まらずに続けて動き、空走・ペンの上げ下げで到達を確かめます。届かない場合は`error:move_not_reached`／`error:move_tracking`で止まります。
+- アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。範囲は控えめな仮値です。
+- 20 mm角の四角を通しで送れることは確認済みです。描いた形の寸法精度は未確認です。
+
 ### MicroPython RP STEP/DIR（開発中・動作未確認）
 
 「開発中」タブでMicroPython RP STEP/DIR XY（開発中・動作未確認）を選びます。汎用4層 v0.7 r2の4構成（Pico 2 W、RP2350-LCD-1.47-A、RP2350-Touch-LCD-2/-C、RP2350-PiZero）と、専用2層 v0.1 r2の3構成（Pico 2 W、LCD1.47-A、LCD2/-C）を選べます。新基板は「専用2層」を選んでください。既存の選択・初期値（汎用Pico 2 W）は勝手に変更しません。[r2更新・制限事項](docs/micropython-shield-r2.md)を確認してください。
