@@ -253,9 +253,10 @@ const CONTROLLER_PROFILES = {
       "停止（0x85）はトルクを入れたままその場で保持します。本体のSTOPはトルクOFFです。",
       "サーボの外部5V（PD電源など）が落ちると全軸が応答しなくなります。初期化でSCANエラーになったら、まず給電を確認してください。",
       "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。",
-      "ペンは付けっぱなし（開始ツール1）で、色ごとのツール交換は使いません。アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。"
+      "ペンは付けっぱなし（開始ツール1）で、色ごとのツール交換は使いません。アーム設定(JSON)を空にしておくと、このアーム用の既定値（R60〜140 mm、θ0〜180°、Z−5〜20 mm、ペン先オフセット0）を使います。",
+      "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSDへ保存します（M28/M29、ファームウェア0.5.0以降）。保存したファイルは本体の「GCODE RUN」ページで選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。"
     ],
-    capabilities: { rthetaArm: true, statusPolling: false },
+    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true },
     rthetaPreset: "xl330-fixed-pen",
     settings: {
       baudrate: 115200, header: "G90", footer: "",
@@ -1170,9 +1171,14 @@ function rthetaArmPreset() {
   const arm = window.PlotterFlowRthetaArm;
   return arm.PRESETS[activeControllerProfile().rthetaPreset] || arm.DEFAULT_CONFIG;
 }
-function convertForRthetaArm(code) {
+function convertForRthetaArm(code, startTool = rthetaArmStartTool()) {
   const config = String(state.settings.rthetaArmConfig || "").trim() ? state.settings.rthetaArmConfig : rthetaArmPreset();
-  return window.PlotterFlowRthetaArm.convertProgram(code, config, { startTool: rthetaArmStartTool() });
+  return window.PlotterFlowRthetaArm.convertProgram(code, config, { startTool });
+}
+// SDへ保存するファイルは、後で本体だけで実行する。その時点の装着状態は分からないので、
+// 設定の「開始時のツール番号」を前提に変換し、変換後のRθZの行だけを保存する。
+function rthetaArmSdCode(code) {
+  return convertForRthetaArm(code, Math.max(0, Math.trunc(+state.settings.rthetaArmStartTool || 0))).sendLines.join("\n");
 }
 function confirmRthetaArmStart() {
   if (state.rthetaArmTool !== undefined) return true;
@@ -1997,8 +2003,8 @@ async function startSdUpload(code, requestedName) {
   if (state.sdManagementActive) return toast("SDカード管理を終了してから転送してください");
   if (state.sending) return toast("すでに送信中です");
   let lines;
-  try { lines = sdUploadLines(code); }
-  catch (error) { return toast(error.message); }
+  try { lines = sdUploadLines(isRthetaArmProfile() ? rthetaArmSdCode(code) : code); }
+  catch (error) { log(`SD転送前の確認エラー: ${error.message}`, "rx"); return toast(error.message); }
   if (!lines.length) return toast("転送するG-codeがありません");
   const filename = sanitizeSdFilename(requestedName);
   $("#sdFilename").value = filename;
