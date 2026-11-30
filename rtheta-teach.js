@@ -4,9 +4,11 @@
 (function (root) {
   "use strict";
 
-  // [STATE ROLE=LEADER R_UM=100000 T_UDEG=90000000 Z_UM=0 ...] → { r, theta, z }（mm・度・mm）
+  // XL330: [STATE ROLE=LEADER R_UM=100000 T_UDEG=90000000 Z_UM=0 ...]
+  // STS3215: [RTHZ_STATE STAGE=... R_UM=100000 T_UDEG=90000000 Z_UM=0 ...]
+  // → { r, theta, z }（mm・度・mm）
   function parseStateLine(text) {
-    const match = String(text || "").match(/^\[STATE ROLE=LEADER R_UM=(-?\d+) T_UDEG=(-?\d+) Z_UM=(-?\d+)\b/);
+    const match = String(text || "").match(/^\[(?:STATE ROLE=LEADER|RTHZ_STATE)\b[^\]]*?\bR_UM=(-?\d+) T_UDEG=(-?\d+) Z_UM=(-?\d+)\b/);
     if (!match) return null;
     return { r: Number(match[1]) / 1000, theta: Number(match[2]) / 1e6, z: Number(match[3]) / 1000 };
   }

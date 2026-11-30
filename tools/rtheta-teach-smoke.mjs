@@ -130,5 +130,33 @@ if (!pen3 || !pen3.pickup.startsWith("G90\nG0 Z5\nG0 X108 Y90\nG1 X") || pen3.pi
 const discarded = await evaluate(`(() => { document.querySelector('#teachDiscard').click(); return { samples: teachState.samples.length, code: document.querySelector('#teachCode').value, state: document.querySelector('#rthetaTeachState').textContent }; })()`);
 if (discarded.samples !== 0 || discarded.code !== "" || discarded.state !== "停止中") fail("discard", discarded);
 
-console.log(JSON.stringify({ samples: result.samples, points: result.points, result: result.result, firstLines: code.slice(0, 6), editor, pen3: pen3.pickup.split("\n").slice(0, 5) }, null, 2));
+// 6. STS3215アーム: トルクを切らずにパワーアシスト（@PF1 ASSIST ON）で録画し、終わったら ASSIST OFF。
+//    STATE はファームの RTHZ_STATE 行（2行）で返る。
+const sts = await evaluate(`(async () => {
+  applyControllerProfile('rp2040-geek-sts3215-rtheta-arm');
+  window.__writes = []; window.__step = 0;
+  window.state.writer = { write: async bytes => {
+    const text = new TextDecoder().decode(bytes).trim(); window.__writes.push(text);
+    setTimeout(() => {
+      if (text === '@PF1 STATE') {
+        const i = window.__step++, r = 100 + i * 0.2;
+        handleSerialLine('[RTHZ_STATE STAGE=RTHZ_READY MODE=CALIBRATION ARMED=0 MODAL=G90 IDS=2/1/3 PT=0 PR=0 PZ=0 R_UM=' + Math.round(r * 1000) + ' T_UDEG=90000000 Z_UM=0 ENABLED=1 MOVING=0 TS_MS=0 CLOCK=MCU_UPTIME]');
+        handleSerialLine('[RTHZ_CAL PRECHECK=1 ROLES=1 ASSIST=OFF]');
+      }
+      handleSerialLine('ok');
+    }, 0);
+  } };
+  renderRthetaTeach();
+  const label = document.querySelector('#teachStart').textContent;
+  document.querySelector('#teachStart').click();
+  await new Promise(resolve => setTimeout(resolve, 800));
+  document.querySelector('#teachStop').click();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const writes = window.__writes.slice();
+  window.state.writer = null;
+  return { label, first: writes[0], last: writes.at(-1), torqueOff: writes.includes('M18'), samples: teachState.samples.length, firstR: teachState.samples[0]?.r, points: teachState.points.length };
+})()`);
+if (sts.label !== "アシストONで録画開始" || sts.first !== "@PF1 ASSIST ON LEASE_MS=1500" || sts.last !== "@PF1 ASSIST OFF" || sts.torqueOff || sts.samples < 5 || sts.firstR !== 100 || sts.points < 2) fail("sts assist teaching", sts);
+
+console.log(JSON.stringify({ sts, samples: result.samples, points: result.points, result: result.result, firstLines: code.slice(0, 6), editor, pen3: pen3.pickup.split("\n").slice(0, 5) }, null, 2));
 socket.close();

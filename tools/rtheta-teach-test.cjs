@@ -5,6 +5,9 @@ const arm = require("../rtheta-arm.js");
 
 // 1. STATE行の解析（R_UM / T_UDEG / Z_UM）。
 assert.deepEqual(teach.parseStateLine("[STATE ROLE=LEADER R_UM=100000 T_UDEG=90000000 Z_UM=-1500 PT=1 PR=2 PZ=3 TS_MS=9 TORQUE=0 FOUND=111]"), { r: 100, theta: 90, z: -1.5 });
+// STS3215ファームの @PF1 STATE（2行のうち1行目）。
+assert.deepEqual(teach.parseStateLine("[RTHZ_STATE STAGE=RTHZ_READY MODE=CALIBRATION ARMED=0 MODAL=G90 IDS=2/1/3 PT=57 PR=4579 PZ=481 R_UM=99993 T_UDEG=90000000 Z_UM=9998 ENABLED=1 MOVING=0 TS_MS=7780 CLOCK=MCU_UPTIME]"), { r: 99.993, theta: 90, z: 9.998 });
+assert.equal(teach.parseStateLine("[RTHZ_CAL PRECHECK=1 ROLES=1]"), null);
 assert.equal(teach.parseStateLine("ok"), null);
 assert.equal(teach.parseStateLine("error:leader_torque_must_be_off"), null);
 

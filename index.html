@@ -313,7 +313,7 @@
       </article>
       <article id="rthetaTeachCard" class="card rtheta-teach-card" hidden>
         <div class="card-title"><h2>ダイレクトティーチング（録画・開発中）</h2><span id="rthetaTeachState" class="muted">停止中</span></div>
-        <p class="muted">トルクを切ったアームを手で動かし、その動きを記録してG-codeにします。録画中はアームを手で支えてください（Zが自重で下がることがあります）。先に接続して「初期化」（SCAN）を済ませ、CALZEROで基準を取ってある必要があります。</p>
+        <p class="muted">アームを手で動かし、その動きを記録してG-codeにします。XL330はトルクを切って動かします（Zが自重で下がることがあるので手で支えてください）。STS3215はバックドライブが重いので、パワーアシストで押した方向へ動かします。先に接続して「初期化」を済ませ、基準（XL330はCALZERO、STS3215はRTHZ_READY）が取れている必要があります。</p>
         <div class="rtheta-teach-grid">
           <div>
             <div class="inline compact-inputs">
@@ -581,7 +581,7 @@
   <script src="micropython-tmc-view.js?v=20260927-1"></script>
   <script src="micropython-board-view.js?v=20260928-1"></script>
   <script src="rtheta-arm.js?v=20261117-1"></script>
-  <script src="rtheta-teach.js?v=20261130-2"></script>
+  <script src="rtheta-teach.js?v=20261130-3"></script>
   <script src="app.js?v=20260928-1"></script>
   <script src="vendor/opentypejs/opentype.min.js"></script>
   <script src="drawing.js?v=20261130-3"></script>
