@@ -228,17 +228,26 @@ const CONTROLLER_PROFILES = {
       "「色ごとにツール交換」をオンにすると、色ごとにラックからペンを取り、最後に返却します。ラック座標とペン先オフセットは下の「RθZアーム」欄で設定します（初期値は仮値です）。",
       "装着センサーはありません。開始時のツール（なし、または装着済みの番号）は送信前に確認します。停止・エラー・切断の後は再確認します。",
       "ペン上下はZ移動（G0 Z5 / G1 Z0）です。ファームウェアは速度Fを受け取りますが、現状は固定の補間速度で動きます。",
-      "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。"
+      "ジョグと手入力のコマンドは変換せず、R/θ/Zの直接指令として送られます。ジョグ（←→でR mm、↑↓でθ°、Zボタン±1 mm）はファームの $J=G91 対応版（2026-11-30以降）で動きます。",
+      "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSD（TFスロット）へ保存します（M28/M29）。本体メニュー「SD GCODE RUN」でファイルを選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。",
+      "このプロファイルを選ぶと、編集タブのキャンバスを 420 × 210 mm にし、上辺の中央をアームの旋回中心に合わせます（offset X −210 / Y −210、Y反転あり）。届く範囲はキャンバスに薄い緑で表示します。",
+      "Serial画面の「ダイレクトティーチング」は、トルクを切らずにパワーアシスト（@PF1 ASSIST ON）で録画します。押した方向へアームが動き、その姿勢を @PF1 STATE で記録します。R・Zはファームで押す方向（DIR）を実機で決めるまで動きません（θは確定済み）。PCからの確認が途切れると、アームはその場で保持されます。"
     ],
-    capabilities: { rthetaArm: true, statusPolling: false },
+    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true, rthetaJog: true, noReload: true, teach: "assist" },
+    deviceName: "RP2040-GEEK本体",
+    sdTransferHint: "本体のmicroSD（TFスロット）へ変換後のRθZ G-codeを保存します。保存後は本体メニュー「SD GCODE RUN」でファイルを選んで、ボタン3で実行できます。",
     rthetaPreset: "sts3215-rack",
+    // 可動範囲（R 0〜200 mm、θ 0〜180°、ペン先オフセット込み）が入る大きさ。上辺中央が旋回中心。
+    drawingCanvas: { widthMm: 420, heightMm: 210 },
     settings: {
       baudrate: 115200, header: "G90", footer: "",
       penUpCommand: "G0 Z5", penDownCommand: "G1 Z0",
       okTimeoutMs: 60000, stopStrategy: "cancel-pen-up", rthetaArmStartTool: 0,
       initializeCommand: "M17\nG90", disconnectCommand: "M18", jogAutoDisable: false,
       penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
-      optimization: "off", yFlip: false
+      optimization: "off", scale: 1, offsetX: -210, offsetY: -210,
+      // 上から見て鏡像にならないよう、キャンバスの高さを基準にYを反転する（上辺が旋回中心側）。
+      yFlip: true
     }
   },
   "rp2350-touch-xl330-rtheta-arm": {
@@ -260,7 +269,7 @@ const CONTROLLER_PROFILES = {
       "送り先を「SDカードへ保存」にすると、変換後のRθZの行を本体のmicroSDへ保存します（M28/M29、ファームウェア0.5.0以降）。保存したファイルは本体の「GCODE RUN」ページで選んで実行できます。SDカード管理（一覧・削除・名前の変更）にも対応します。",
       "このプロファイルを選ぶと、編集タブのキャンバスを 280 × 140 mm にし、上辺の中央をアームの旋回中心に合わせます（offset X −140 / Y −140、Y反転あり）。アームが届く範囲（半円の帯）をキャンバスに薄い緑で表示するので、その中に描いてください。"
     ],
-    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true, rthetaJog: true, noReload: true, teach: true },
+    capabilities: { rthetaArm: true, statusPolling: false, sdUpload: true, sdManagement: true, rthetaJog: true, noReload: true, teach: "torque-off" },
     deviceName: "Waveshare本体",
     sdTransferHint: "本体のmicroSDへ変換後のRθZ G-codeを保存します。保存後は本体画面のMODEで「GCODE RUN」にして、READ SD → ファイル選択 → RUN で実行できます。",
     rthetaPreset: "xl330-fixed-pen",
@@ -1349,6 +1358,8 @@ function drawRthetaPreview(svg, moves, limits, tcp, view) {
 // 解析・間引き・G-code化は rtheta-teach.js。ここは画面と通信だけを受け持つ。
 const teachState = { recording: false, samples: [], points: [], lines: [] };
 function rthetaTeachAvailable() { return !!(state.developmentMode && activeControllerProfile().capabilities?.teach); }
+// "torque-off": トルクを切って手で動かす（XL330）。"assist": パワーアシストで押した方向へ動かす（STS3215、バックドライブが重いため）。
+function teachMode() { return activeControllerProfile().capabilities?.teach === "assist" ? "assist" : "torque-off"; }
 function teachOptions() {
   return { toleranceMm: +$("#teachTolerance").value || 0.5, penDownZ: +$("#teachPenDownZ").value, safeZ: +$("#teachSafeZ").value };
 }
@@ -1363,6 +1374,7 @@ function renderRthetaTeach() {
   const recording = teachState.recording, ready = !recording && teachState.points.length > 1;
   ["#teachToEditor", "#teachDownload", "#teachToPickup", "#teachToRelease"].forEach(selector => { $(selector).disabled = !ready; });
   $("#teachStart").disabled = recording;
+  $("#teachStart").textContent = teachMode() === "assist" ? "アシストONで録画開始" : "トルクOFFで録画開始";
   $("#teachStop").disabled = !recording;
   $("#teachDiscard").disabled = recording || !teachState.samples.length;
   $("#rthetaTeachState").textContent = recording ? `録画中 ${teachState.samples.length}点` : teachState.samples.length ? `録画済み ${teachState.samples.length}点` : "停止中";
@@ -1393,15 +1405,20 @@ function teachErrorText(message) {
   if (/leader_reference_required/.test(message)) return "基準がありません。本体でCALZERO（基準姿勢 R100・θ90・Z0）をしてください";
   if (/leader_scan_ids/.test(message)) return "サーボが見つかりません。給電を確認して「初期化」（SCAN）してください";
   if (/leader_torque_must_be_off/.test(message)) return "トルクがONのままです";
+  if (/assist_calibration_not_ready/.test(message)) return "校正が済んでいません（RTHZ_READY が必要です）";
+  if (/assist_busy|assist_already_running|theta_assist_active/.test(message)) return "ほかのアシスト・ストリーム・SDジョブが動いています";
   return message;
 }
 async function startTeach() {
   if (!state.writer) return toast("先にSerial接続してください");
   if (state.sending || state.jogging || state.sdManagementActive) return toast("送信・ジョグ・SD操作が終わってから録画してください");
   if (teachState.samples.length && !confirm("前の録画を消して、新しく録画しますか？")) return;
-  if (!confirm("全軸のトルクを切って録画を始めます。アームを手で支えてからOKを押してください。")) return;
-  try { await sendLineAndWait("M18", false); }
-  catch (error) { return toast(`トルクOFFに失敗しました: ${error.message}`); }
+  const assist = teachMode() === "assist";
+  if (!confirm(assist
+    ? "パワーアシストをONにして録画を始めます。押した方向へアームが動きます（最初の約0.5秒は触らないでください）。OKを押してください。"
+    : "全軸のトルクを切って録画を始めます。アームを手で支えてからOKを押してください。")) return;
+  try { await sendLineAndWait(assist ? "@PF1 ASSIST ON LEASE_MS=1500" : "M18", false); }
+  catch (error) { return toast(`${assist ? "アシストの開始" : "トルクOFF"}に失敗しました: ${error.message}`); }
   Object.assign(teachState, { recording: true, samples: [], points: [], lines: [] });
   $("#teachCode").value = ""; $("#teachResult").textContent = ""; $("#teachResult").classList.remove("error");
   renderRthetaTeach();
@@ -1427,6 +1444,11 @@ async function startTeach() {
     if (wait > 0) await sleep(wait);
   }
   teachState.recording = false;
+  if (assist && state.writer) {
+    // 録画が終わったらアシストを止め、その場で保持する（トルクはONのまま）。
+    try { await sendLineAndWait("@PF1 ASSIST OFF", false); }
+    catch (error) { log(`アシストの停止に失敗しました: ${error.message}`, "rx"); }
+  }
   buildTeach();
 }
 function stopTeach() { teachState.recording = false; }

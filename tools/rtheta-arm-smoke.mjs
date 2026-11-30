@@ -97,7 +97,8 @@ if (!(await evaluate(cardVisible))) fail("card must be visible for the arm profi
 
 // 3. 2色SVGからXYのG-codeを作る（エディタとプレビューはXYのまま）。
 const generated = await evaluate(`(() => {
-  Object.assign(window.state.settings, { toolChangeByColor: true, offsetX: -30, offsetY: -120, drawFeed: 1200, travelFeed: 3000 });
+  // キャンバスの高さ（210 mm）基準のY反転: 機械Y = offsetY + (210 − SVGのy)。SVGのy 5〜35 → 機械Y −105〜−135。
+  Object.assign(window.state.settings, { toolChangeByColor: true, offsetX: -30, offsetY: -310, drawFeed: 1200, travelFeed: 3000 });
   loadSvg(${JSON.stringify(svg)}, 'arm.svg');
   const code = generateGcode({ stayOnCurrentTab: true });
   return { toolLines: code.split('\\n').filter(line => /M6/.test(line)).map(line => line.trim()), hasXy: /G1 X-?[\\d.]+ Y-1[\\d.]+/.test(code) };
