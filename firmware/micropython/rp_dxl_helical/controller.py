@@ -52,6 +52,10 @@ class Controller:
     def enable(self):
         a, b = self.backend.enable()
         self.motion.max_motor_rev_s = self.backend.max_rev_s()
+        if self.backend.limit_rpm:
+            # Never ask for more than the servo's own Velocity Limit (the slice
+            # margin and corner slices can exceed MOTOR_MAX_RPM a little).
+            self.motion.max_velocity_raw = max(1, int(self.backend.limit_rpm / self.motion.velocity_unit_rpm))
         x, y = self.kin.to_xy(a, b)
         self.motion.set_position(x, y)
 

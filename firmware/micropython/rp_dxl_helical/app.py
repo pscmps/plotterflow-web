@@ -4,10 +4,15 @@ Kept free of machine-specific imports so the whole loop runs in host tests.
 """
 
 STOP_BYTE = 0x85
-CANCEL_UPLOAD_BYTE = 0x18
+CANCEL_UPLOAD_BYTE = 0x18  # also the GRBL soft reset when no upload is running
+STATUS_BYTE = 0x3F         # '?'  GRBL-style realtime commands for simple senders
+HOLD_BYTE = 0x21           # '!'  (CardputerZero G-code Sender etc.). Ignored as
+RESUME_BYTE = 0x7E         # '~'  realtime while an SD upload stores raw lines.
+RESET_BANNER = "Grbl 1.1f ['$' for help] [PlotterFlow MicroPython XL330 Helical]"
 MAX_LINE = 256
 MAX_QUEUED_LINES = 8
 ALLOWED_DURING_JOB = ("M114", "M115")
+ALLOWED_DURING_HOLD = ("M114", "M115")
 FILE_COMMANDS = ("M29", "M30", "M993")
 
 
@@ -50,13 +55,22 @@ class App:
     # ----- USB input ---------------------------------------------------
     def feed_bytes(self, data):
         for value in data:
+            uploading = self.controller.sd.upload is not None
             if value == STOP_BYTE:
                 self.stop("stopped by host")
             elif value == CANCEL_UPLOAD_BYTE:
                 if self.controller.cancel_upload():
                     self.write("[MSG:SD upload cancelled]")
-                self.lines = []
-                self.buffer = bytearray()
+                    self.lines = []
+                    self.buffer = bytearray()
+                else:
+                    self.reset()
+            elif value == STATUS_BYTE and not uploading:
+                self.write(self.status_report())
+            elif value == HOLD_BYTE and not uploading:
+                self.controller.motion.feed_hold()
+            elif value == RESUME_BYTE and not uploading:
+                self.controller.motion.resume()
             elif value in (10, 13):
                 if self.buffer:
                     try:
@@ -78,6 +92,28 @@ class App:
         self.lines = []
         if self.job is not None:
             self._end_job(reason)
+
+    def reset(self):
+        """GRBL soft reset (Ctrl-X): drop everything, lift the pen, keep the
+        position (the servos are absolute), then announce like GRBL so the
+        sender knows the reset is done."""
+        self.stop("reset")
+        self.buffer = bytearray()
+        self.write(RESET_BANNER)
+
+    def state(self):
+        m = self.controller.motion
+        if m.hold:
+            return "Hold:0" if m.v == 0.0 else "Hold:1"
+        if m.busy() or self.job is not None or self.lines or not self.controller.idle():
+            return "Run"
+        return "Idle"
+
+    def status_report(self):
+        c = self.controller
+        m = c.motion
+        return "<{}|MPos:{:.3f},{:.3f},{:.3f}|FS:{},0|WCO:{:.3f},{:.3f},0.000>".format(
+            self.state(), m.x, m.y, c.z, int(m.v * 60.0 + 0.5), c.ox, c.oy)
 
     # ----- SD jobs -----------------------------------------------------
     def start_job(self, name=None):
@@ -130,7 +166,10 @@ class App:
 
     # ----- loop --------------------------------------------------------
     def step(self, now_us=None):
-        if self.lines:
+        hold = self.controller.motion.hold
+        if hold and not (self.lines and _starts(self.lines[0], ALLOWED_DURING_HOLD)):
+            pass  # feed hold: nothing new starts (no pen moves) until '~'
+        elif self.lines:
             line = self.lines[0]
             if self.job is not None and not _starts(line, ALLOWED_DURING_JOB):
                 self.lines.pop(0)

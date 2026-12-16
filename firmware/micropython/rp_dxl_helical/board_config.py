@@ -17,17 +17,22 @@ B_ID = 2  # Shaft B: fixed nut, drives the gantry (X).
 AUTO_SET_EXTENDED_MODE = True
 
 # Kinematics: X = B, Y = A - B (README of the helical drive).
-LEAD_MM = 40.045               # mm per shaft revolution (A, B and C).
+# Card-size plotter (OD10 screws, fusion-small-parts checks/fusion_card_plotter_od10.py):
+# the OD15 lead 40.045 scaled by 10/15. The large OD15 machine used 40.045.
+LEAD_MM = 26.6966              # mm per shaft revolution (A, B and C).
 PULSES_PER_REV = 4096
 A_DIRECTION = 1                # calibrate: flip to -1 if A turns the wrong way.
 B_DIRECTION = 1                # calibrate: flip to -1 if X moves backwards.
 COUPLING_SIGN = 1              # calibrate: flip if carriage drifts when only X moves.
 
 # Soft limits relative to the power-on origin (mechanism aligned by hand).
-X_MIN_MM = -90.0
-X_MAX_MM = 90.0
-Y_MIN_MM = -75.0
-Y_MAX_MM = 75.0
+# Card plotter: start with the pen over the lower-left corner of the drawing area
+# (card 91 x 55 minus a 2 mm border = 87 x 51). 1 mm of slack on every side; the
+# mechanism travels about X 91 / Y 57, so a wrong origin still stops near the ends.
+X_MIN_MM = -1.0
+X_MAX_MM = 88.0
+Y_MIN_MM = -1.0
+Y_MAX_MM = 52.0
 
 # Motion. All are adjustable at runtime with M203/M204/M220.
 DEFAULT_FEED_MM_MIN = 1500.0

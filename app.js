@@ -143,7 +143,9 @@ const CONTROLLER_PROFILES = {
     phase: "開発中",
     summary: "RP2350-GEEKのPIOでXL330-M077-T 2台（A/B軸）を直結し、ヘリカルギヤ差動機構（X = B、Y = A − B）をMicroPythonで動かす試作です。PWMペン、本体SD実行、PlotterFlowからのSD転送に対応します。",
     notes: [
-      "XL330・PIO・LCD・SDを含めて実機未確認です。CPythonホストテストとmpy-crossの構文検査のみ確認済みです。",
+      "RP2350-GEEK実機（MicroPython v1.29.0 RPI_PICO2）でUSB起動・M115・M114・LCD一覧画面・?/!/~/Ctrl-Xの応答まで確認済みです。XL330・PIO・SD・ボタンは実機未確認です。",
+      "名刺サイズ版の値です（リード26.697 mm/rev、ソフトリミットX −1〜88・Y −1〜52）。描画範囲の左下（カードの角から2 mm内側）にペンを合わせてから起動します。",
+      "CardputerZero等のGRBL送信ソフト向けに、?（<Idle|MPos:…> の状態報告）、!（減速停止して保持）、~（再開）、Ctrl-X（転送中でなければソフトリセット、Grbl 1.1f… を返す）、$X（ok）に対応します。",
       "DATAはGP2（57,600 bps固定、ボーレートは変更しません）、A軸=ID1、B軸=ID2、ペンPWMはGP28、ボタンは上GP3・下GP4・決定GP5です。",
       "接続後のM17時点（電源投入後の最初の1回）が原点です。メカを合わせてから起動してください。M18でトルクを切っても原点は保持されます。",
       "XだけでもA・B両方が回ります（キャリッジ位置を保つため）。向きが逆の場合はboard_config.pyのA_DIRECTION・B_DIRECTION・COUPLING_SIGNを反転します。",

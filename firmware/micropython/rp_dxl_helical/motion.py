@@ -39,6 +39,7 @@ class Motion:
         self.velocity_unit_rpm = velocity_unit_rpm
         self.clock = clock
         self.max_motor_rev_s = 1.0
+        self.max_velocity_raw = 32767  # set to the servos' Velocity Limit on enable
         self.queue = []
         self.exit_speed = []
         self.s = 0.0
@@ -48,6 +49,11 @@ class Motion:
         self.last_pulses = None
         self.next_slice = None
         self.slices_sent = 0
+        self.hold = False  # feed hold: decelerate along the path and wait
+
+    def held(self):
+        """True once a feed hold has brought the motion to rest."""
+        return self.hold and self.v == 0.0
 
     # ----- state -------------------------------------------------------
     def set_position(self, x, y):
@@ -73,6 +79,13 @@ class Motion:
         self.v = 0.0
         self.tail_x, self.tail_y = self.x, self.y
         self.next_slice = None
+        self.hold = False
+
+    def feed_hold(self):
+        self.hold = True
+
+    def resume(self):
+        self.hold = False
 
     # ----- planning ----------------------------------------------------
     def motor_speed_limit(self, ux, uy):
@@ -118,7 +131,7 @@ class Motion:
     # ----- execution ---------------------------------------------------
     def tick(self, now=None):
         """Call often. Sends at most one slice. Returns True when it sent."""
-        if not self.queue:
+        if not self.queue or self.held():
             self.next_slice = None
             return False
         if now is None:
@@ -141,9 +154,13 @@ class Motion:
     def _advance(self, dt):
         seg = self.queue[0]
         remaining = seg.length - self.s
-        allowed = min(seg.vmax, math.sqrt(self.exit_speed[0] ** 2 + 2.0 * self.accel * remaining))
-        v_new = min(self.v + self.accel * dt, allowed)
-        v_new = max(v_new, MIN_SPEED)
+        if self.hold:
+            # The planner always keeps room to stop inside the queued path.
+            v_new = max(0.0, self.v - self.accel * dt)
+        else:
+            allowed = min(seg.vmax, math.sqrt(self.exit_speed[0] ** 2 + 2.0 * self.accel * remaining))
+            v_new = min(self.v + self.accel * dt, allowed)
+            v_new = max(v_new, MIN_SPEED)
         d = 0.5 * (self.v + v_new) * dt
         self.v = v_new
         while d > 0 and self.queue:
@@ -174,7 +191,7 @@ class Motion:
             return 1  # 0 would mean "unlimited" to the servo
         rev_s = abs(delta_pulses) / self.kin.ppr / dt
         raw = int(math.ceil(rev_s * 60.0 / self.velocity_unit_rpm * self.margin))
-        return max(1, min(32767, raw))
+        return max(1, min(self.max_velocity_raw, raw))
 
     def _send(self, dt):
         a, b = self.kin.to_pulses(self.x, self.y)
