@@ -41,12 +41,27 @@ def mount_sd():
     os.mount(card, cfg.SD_MOUNT)
 
 
-def build():
+def build_backend():
+    servo = getattr(cfg, "SERVO_TYPE", "xl330")
+    if servo == "sts3215":
+        from feetech import FeetechBus
+        from servo_backend import STS3215PairBackend
+
+        transport = PIOHalfDuplexUART(data_pin=cfg.DXL_DATA_PIN, baudrate=cfg.STS_BAUDRATE, timeout_ms=cfg.STS_TIMEOUT_MS)
+        backend = STS3215PairBackend(FeetechBus(transport, cfg.STS_TIMEOUT_MS), cfg.A_ID, cfg.B_ID,
+                                     cfg.STS_MAX_RPM, cfg.STS_AUTO_MULTITURN)
+        return servo, transport, backend
     transport = PIOHalfDuplexUART(data_pin=cfg.DXL_DATA_PIN, baudrate=cfg.DXL_BAUDRATE, timeout_ms=cfg.DXL_TIMEOUT_MS)
     backend = XL330PairBackend(XL330Bus(transport), cfg.A_ID, cfg.B_ID, cfg.MOTOR_MAX_RPM, cfg.AUTO_SET_EXTENDED_MODE)
+    return servo, transport, backend
+
+
+def build():
+    servo, transport, backend = build_backend()
     kin = HelicalDiffKinematics(cfg.LEAD_MM, cfg.PULSES_PER_REV, cfg.A_DIRECTION, cfg.B_DIRECTION, cfg.COUPLING_SIGN)
+    unit = getattr(backend, "velocity_unit_rpm", None) or 0.229
     motion = Motion(kin, backend, cfg.ACCEL_MM_S2, cfg.JUNCTION_DEVIATION_MM, cfg.SLICE_MS,
-                    cfg.VELOCITY_MARGIN, cfg.QUEUE_SIZE)
+                    cfg.VELOCITY_MARGIN, cfg.QUEUE_SIZE, velocity_unit_rpm=unit)
     pen = Pen(cfg.PEN_PWM_PIN, cfg.PEN_PWM_FREQ, cfg.PEN_UP_US, cfg.PEN_DOWN_US, cfg.PEN_DELAY_MS)
     sd = SdStore(cfg.SD_MOUNT, mount_sd)
     controller = Controller(motion, backend, pen, sd, cfg)
@@ -75,7 +90,8 @@ def run():
     poller = select.poll()
     poller.register(sys.stdin, select.POLLIN)
     stdin = sys.stdin.buffer if hasattr(sys.stdin, "buffer") else sys.stdin
-    out("PlotterFlow MicroPython XL330 Helical ready; board={}".format(cfg.BOARD))
+    out("PlotterFlow MicroPython XL330 Helical ready; board={} servo={}".format(
+        cfg.BOARD, getattr(cfg, "SERVO_TYPE", "xl330")))
     try:
         while True:
             count = 0

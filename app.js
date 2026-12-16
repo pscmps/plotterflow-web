@@ -390,7 +390,7 @@ const MICRO_PYTHON_FIRMWARES = {
   rp_dxl_helical: {
     dir: "firmware/micropython/rp_dxl_helical/",
     board: "rp2350_geek",
-    files: ["board_config.py", "clock.py", "colors.py", "dynamixel_protocol.py", "pio_halfduplex.py", "xl330.py",
+    files: ["board_config.py", "clock.py", "colors.py", "dynamixel_protocol.py", "pio_halfduplex.py", "xl330.py", "feetech.py",
       "kinematics.py", "motion.py", "servo_backend.py", "pen.py", "gcode.py", "sdstore.py", "sdcard.py",
       "controller.py", "app.py", "lcd.py", "ui.py", "main.py"],
     wiring: "RP2350-GEEK固定配線：DYNAMIXEL DATA GP2（XL330の5 V電源は外部、GND共通、直列220 Ω推奨）、ペンPWM GP28、ボタン GP3/GP4/GP5（GNDへ接続、内部プルアップ）、本体LCDとTFカードはそのまま使用。ピンを変える場合は転送後にboard_config.pyを編集します。"

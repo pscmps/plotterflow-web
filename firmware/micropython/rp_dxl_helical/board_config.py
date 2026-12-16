@@ -16,6 +16,15 @@ B_ID = 2  # Shaft B: fixed nut, drives the gantry (X).
 # so it is only done when the servo reports another mode.
 AUTO_SET_EXTENDED_MODE = True
 
+# Servo family on the DATA pin: "xl330" (default) or "sts3215" (spare backend for
+# Feetech STS3215, e.g. the Open Duck Mini servo). Same wiring, same A/B IDs.
+# STS3215 needs its own supply (7.4 V class) and multi-turn (EEPROM Phase bit4).
+SERVO_TYPE = "xl330"
+STS_BAUDRATE = 1_000_000       # STS3215 factory default
+STS_TIMEOUT_MS = 20
+STS_MAX_RPM = 40.0             # STS3215 no-load ~45 rpm at 7.4 V
+STS_AUTO_MULTITURN = False     # True: set Phase bit4 (EEPROM) on M17 if missing
+
 # Kinematics: X = B, Y = A - B (README of the helical drive).
 # Card-size plotter (OD10 screws, fusion-small-parts checks/fusion_card_plotter_od10.py):
 # the OD15 lead 40.045 scaled by 10/15. The large OD15 machine used 40.045.

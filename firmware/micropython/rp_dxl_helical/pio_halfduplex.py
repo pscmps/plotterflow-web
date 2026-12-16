@@ -129,6 +129,13 @@ class PIOHalfDuplexUART:
                 return index
         return -1
 
+    def read_available(self):
+        """Return the bytes already received (protocol-agnostic, non-blocking)."""
+        out = bytearray()
+        while self.rx_sm.rx_fifo():
+            out.append((self.rx_sm.get() >> 24) & 0xFF)
+        return bytes(out)
+
     def read_packet(self, timeout_ms=None):
         """Read one complete Protocol 2.0 packet or raise OSError on timeout."""
         if timeout_ms is None:
