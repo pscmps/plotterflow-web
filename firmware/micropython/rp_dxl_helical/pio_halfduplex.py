@@ -48,9 +48,8 @@ def _uart_rx():
 class PIOHalfDuplexUART:
     """PIO UART for an XL330 3.3 V TTL multidrop DATA line.
 
-    The receive state machine is paused during transmit so it cannot fill its
-    FIFO with local echo. The default XL330 Return Delay Time of 500 us leaves
-    enough time to enable RX after the last stop bit at 57,600 baud.
+    The receive state machine stays active during transmit; write() reads and
+    discards the local echo so the reply that follows is never missed.
     """
 
     def __init__(
@@ -94,28 +93,33 @@ class PIOHalfDuplexUART:
         while self.rx_sm.rx_fifo():
             self.rx_sm.get()
 
-    def _prepare_rx(self):
-        self.rx_sm.active(0)
-        self._drain_rx()
-        self.rx_sm.restart()
-
     def write(self, data):
-        """Transmit bytes, return DATA to Hi-Z, then enable the RX state machine."""
-        self._prepare_rx()
-        for value in data:
-            self.tx_sm.put(value)
+        """Transmit bytes while RX keeps running, consuming our own echo.
 
-        # FIFO empty means the last byte was pulled into the output shifter.
-        while self.tx_sm.tx_fifo():
-            pass
+        Pausing RX during transmit and restarting it afterwards lost the XL330
+        reply on real hardware (RP2350-GEEK, 2026-12-17): the reply arrived
+        ~520 us after the last stop bit but RX never captured it. Keeping RX
+        active and discarding exactly len(data) echoed bytes works reliably.
+        """
+        self._drain_rx()
+        total = len(data)
+        sent = 0
+        echoed = 0
+        # Frame time for the whole packet plus generous slack.
+        budget_us = (total * 11_000_000) // self.baudrate + 20_000
+        deadline = time.ticks_add(time.ticks_us(), budget_us)
+        while echoed < total and time.ticks_diff(deadline, time.ticks_us()) > 0:
+            if sent < total and self.tx_sm.tx_fifo() < 4:
+                self.tx_sm.put(data[sent])
+                sent += 1
+            if self.rx_sm.rx_fifo():
+                self.rx_sm.get()
+                echoed += 1
 
-        # Allow that byte (start + 8 data + stop) and direction release to finish.
-        final_byte_us = (11_000_000 + self.baudrate - 1) // self.baudrate
-        time.sleep_us(final_byte_us)
-        self.tx_sm.exec("set(pindirs, 0)")  # Fail-safe: DATA must now be Hi-Z.
-
-        self.rx_sm.restart()
-        self.rx_sm.active(1)
+        # The TX program releases DATA itself after each stop bit. Do NOT
+        # exec("set(pindirs, 0)") here: forcing an instruction while the TX
+        # machine is stalled on `pull` was the suspected cause of replies
+        # being lost (the machine advanced and re-drove DATA).
 
     @staticmethod
     def _find_header(buffer):
@@ -138,10 +142,11 @@ class PIOHalfDuplexUART:
                 buffer.append((self.rx_sm.get() >> 24) & 0xFF)
 
             header_at = self._find_header(buffer)
+            # MicroPython bytearrays do not support slice deletion; rebuild instead.
             if header_at > 0:
-                del buffer[:header_at]
+                buffer = buffer[header_at:]
             elif header_at < 0 and len(buffer) > 3:
-                del buffer[:-3]
+                buffer = buffer[-3:]
 
             if len(buffer) >= 7 and bytes(buffer[:4]) == HEADER:
                 total = packet_total_length(buffer)
