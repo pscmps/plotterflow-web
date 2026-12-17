@@ -15,6 +15,16 @@ HEIGHT = 135
 CELL = 16  # text2(): the built-in 8x8 font doubled -> 15 columns x 16 px
 
 
+def flip_rows(rows, w, h):
+    """Copy of a MONO_HLSB bitmap with the row order reversed."""
+    stride = w // 8
+    out = bytearray(len(rows))
+    for r in range(h):
+        src = (h - 1 - r) * stride
+        out[r * stride:(r + 1) * stride] = rows[src:src + stride]
+    return out
+
+
 class LCD(framebuf.FrameBuffer):
     def __init__(self, cfg):
         self.buffer = bytearray(WIDTH * HEIGHT * 2)
@@ -59,18 +69,15 @@ class LCD(framebuf.FrameBuffer):
             self.blit(self._glyph(ch), x, y, key, self._pal)
             x += CELL
 
-    def bitmap(self, rows, w, h, x, y, c):
-        """Draw a 1-bit bitmap stored bottom-up (BMP / thumbs.py order),
-        set bits in colour c, clear bits left as they are."""
-        stride = w // 8
-        flipped = bytearray(len(rows))
-        for r in range(h):
-            src = (h - 1 - r) * stride
-            flipped[r * stride:(r + 1) * stride] = rows[src:src + stride]
+    def bitmap(self, rows, w, h, x, y, c, bottom_up=True):
+        """Draw a 1-bit bitmap (MONO_HLSB rows), set bits in colour c, clear
+        bits left as they are. bottom_up: rows stored like BMP / thumbs.py."""
+        if bottom_up:
+            rows = flip_rows(rows, w, h)
         key = c ^ 0xFFFF
         self._pal.pixel(0, 0, key)
         self._pal.pixel(1, 0, c)
-        self.blit(framebuf.FrameBuffer(flipped, w, h, framebuf.MONO_HLSB), x, y, key, self._pal)
+        self.blit(framebuf.FrameBuffer(rows, w, h, framebuf.MONO_HLSB), x, y, key, self._pal)
 
     def _cmd(self, command, data=None):
         self.cs(0)
