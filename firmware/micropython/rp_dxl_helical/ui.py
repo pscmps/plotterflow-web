@@ -8,10 +8,46 @@ CANCEL_HOLD_MS stops it (motion cleared, pen up, torque off).
 from clock import ticks_diff, ticks_ms
 from colors import BLACK, BLUE, GREEN, GREY, RED, WHITE, YELLOW
 
-ROW_H = 12
-LIST_TOP = 28
-LIST_ROWS = 8
-CHARS = 29  # 8 px font, 240 px wide, 1 px margin
+# Every string is drawn with lcd.text2(): 16x16 cells, 15 columns, full width.
+CELL = 16
+COLS = 15
+W = 240
+H = 135
+HEADER_H = 18           # title bar, text at y=1
+LINE0 = 19              # first content line (top of an 18 px slot)
+LINE_H = 18
+LINES = 5               # content slots 19..109
+FOOTER_Y = 118          # footer bar 118..134, text at y=119
+LIST_TOP = LINE0 + LINE_H   # list rows below the position line
+LIST_ROWS = 4
+BREAKS = " _-./:"
+
+
+def wrap(text, cols=COLS, max_lines=None):
+    """Split text into lines of at most cols characters, preferring to break
+    after a space or a file-name separator; the last kept line ends in '~'
+    when text had to be cut."""
+    lines = []
+    while text:
+        if len(text) <= cols:
+            lines.append(text)
+            break
+        cut = cols  # hard break unless a separator is found below
+        if text[cols] != " ":
+            for i in range(cols, cols // 2, -1):
+                if text[i - 1] in BREAKS:
+                    cut = i
+                    break
+        lines.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    if max_lines and len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1][:cols - 1] + "~"
+    return lines
+
+
+def line_y(slot):
+    return LINE0 + slot * LINE_H + 1
 
 
 class Buttons:
@@ -59,7 +95,7 @@ class UI:
         self.error = None
         self.index = 0
         self.top = 0
-        self.message = ""
+        self.message = ("", GREY, [])
         self.last_status = 0
         self.scroll_at = clock()
         self.reload()
@@ -82,53 +118,84 @@ class UI:
         self.scroll_at = self.clock()
 
     # ----- drawing -----------------------------------------------------
-    def _header(self, title, colour=BLUE):
-        d = self.lcd
-        d.fill_rect(0, 0, 240, 12, colour)
-        d.text(title[:CHARS], 2, 2, WHITE)
+    def _text(self, text, x, y, colour):
+        self.lcd.text2(text[:(W - x) // CELL], x, y, colour)
 
-    def _status_text(self):
-        c = self.app.controller
-        x, y = c.work_position()
-        torque = "ON " if c.backend.enabled else "OFF"
-        return "TQ {} X{:7.2f} Y{:7.2f}".format(torque, x, y)
+    def _header(self, title, colour=BLUE, right=""):
+        d = self.lcd
+        d.fill_rect(0, 0, W, HEADER_H, colour)
+        room = COLS - len(right) - (1 if right else 0)
+        self._text(title[:room], 0, 1, WHITE)
+        if right:
+            self._text(right, W - CELL * len(right), 1, WHITE)
+
+    def _footer(self, text, colour=GREY):
+        d = self.lcd
+        d.fill_rect(0, FOOTER_Y, W, H - FOOTER_Y, BLACK)
+        d.hline(0, FOOTER_Y, W, GREY)
+        self._text(text, 0, FOOTER_Y + 1, colour)
+
+    def _torque(self):
+        return "TQ ON" if self.app.controller.backend.enabled else "TQ OFF"
+
+    def _position_text(self):
+        x, y = self.app.controller.work_position()
+        for fmt in ("X{:.2f} Y{:.2f}", "X{:.1f} Y{:.1f}", "X{:.0f} Y{:.0f}"):
+            text = fmt.format(x, y)
+            if len(text) <= COLS:
+                return text
+        return text[:COLS]
 
     def _status_row(self):
-        d = self.lcd
-        d.fill_rect(0, 14, 240, 10, BLACK)
-        d.text(self._status_text()[:CHARS], 2, 15, GREY)
+        """Position line on the list screen (slot 0)."""
+        self.lcd.fill_rect(0, LINE0, W, LINE_H, BLACK)
+        self._text(self._position_text(), 0, line_y(0), GREY)
 
     def _name_text(self, name, selected):
-        if not selected or len(name) <= CHARS - 2:
-            return name[:CHARS - 2]
-        span = len(name) - (CHARS - 2) + 1
+        if len(name) <= COLS:
+            return name
+        if not selected:
+            return name[:COLS - 1] + "~"
+        span = len(name) - COLS + 1
         elapsed = ticks_diff(self.clock(), self.scroll_at) - 800
         offset = 0 if elapsed < 0 else (elapsed // 350) % span
-        return name[offset:offset + CHARS - 2]
+        return name[offset:offset + COLS]
 
     def _list_row(self, row):
         d = self.lcd
         i = self.top + row
-        y = LIST_TOP + row * ROW_H
-        d.fill_rect(0, y, 240, ROW_H, BLACK)
+        y = LIST_TOP + row * LINE_H
+        d.fill_rect(0, y, W, LINE_H, BLACK)
         if i >= len(self.files):
             return
         selected = i == self.index
         if selected:
-            d.fill_rect(0, y, 240, ROW_H, WHITE)
-        d.text(self._name_text(self.files[i][0], selected), 4, y + 2, BLACK if selected else WHITE)
+            d.fill_rect(0, y, W, LINE_H, WHITE)
+        self._text(self._name_text(self.files[i][0], selected), 0, y + 1,
+                   BLACK if selected else WHITE)
+
+    def _lines(self, items, first=0):
+        """items: (text, colour) pairs, each already at most COLS wide."""
+        for slot, (text, colour) in enumerate(items[:LINES - first]):
+            self._text(text, 0, line_y(first + slot), colour)
 
     def draw(self):
         d = self.lcd
         d.fill(BLACK)
         if self.screen == "list":
-            self._header("PlotterFlow XL330 Helical")
+            torque = self._torque()
+            count = "{}/{}".format(self.index + 1, len(self.files)) if self.files else ""
+            title = "SD " + count
+            if len(title) + len(torque) + 1 > COLS:
+                title = count
+            self._header(title, BLUE, torque)
             self._status_row()
             if self.error:
-                d.text(self.error[:CHARS], 2, LIST_TOP + 4, RED)
-                d.text("ENTER: retry", 2, LIST_TOP + 20, GREY)
+                self._lines([(t, RED) for t in wrap(self.error, max_lines=3)], 1)
+                self._footer("ENTER: retry")
             elif not self.files:
-                d.text("No .gcode/.gc/.nc in root", 2, LIST_TOP + 4, YELLOW)
+                self._lines([("No G-code file", YELLOW), (".gcode .gc .nc", GREY)], 1)
+                self._footer("ENTER: reload")
             else:
                 if self.index < self.top:
                     self.top = self.index
@@ -136,37 +203,44 @@ class UI:
                     self.top = self.index - LIST_ROWS + 1
                 for row in range(LIST_ROWS):
                     self._list_row(row)
-            d.text("UP/DN select  ENTER open", 2, 126, GREY)
+                self._footer("UP/DN  ENT:open")
         elif self.screen == "confirm":
             name, size = self.files[self.index]
             self._header("Run this file?", YELLOW)
-            d.text(name[:CHARS], 2, 30, WHITE)
-            if len(name) > CHARS:
-                d.text(name[CHARS:2 * CHARS], 2, 42, WHITE)
-            d.text("{} bytes".format(size), 2, 58, GREY)
-            d.text("ENTER: start", 2, 90, GREEN)
-            d.text("UP/DOWN: back", 2, 104, GREY)
+            items = [(t, WHITE) for t in wrap(name, max_lines=3)]
+            items.append(("", WHITE))
+            items.append(("{} bytes".format(size), GREY))
+            self._lines(items)
+            self._footer("ENT:go  UP:back", GREEN)
         elif self.screen == "run":
             job = self.app.job
-            self._header("RUNNING", GREEN)
-            self._status_row()
+            self._header("RUNNING", GREEN, self._torque())
             if job:
-                d.text(job.name[:CHARS], 2, 32, WHITE)
-            self._run_line()
-            d.text("Hold ENTER 1s to stop", 2, 120, RED)
+                self._lines([(t, WHITE) for t in wrap(job.name, max_lines=2)])
+            self._run_lines()
+            self._footer("HOLD ENT: STOP", RED)
         elif self.screen == "message":
-            self._header("Job finished", GREY)
-            d.text(self.message[:CHARS], 2, 32, WHITE)
-            d.text(self.message[CHARS:2 * CHARS], 2, 44, WHITE)
-            d.text("Any button: back", 2, 120, GREY)
+            title, colour, items = self.message
+            self._header(title, colour)
+            self._lines(items)
+            self._footer("ANY KEY: back")
         d.show()
 
-    def _run_line(self):
+    def _run_lines(self):
+        """Slots 2..4 of the run screen: line number and position."""
         d = self.lcd
         job = self.app.job
-        d.fill_rect(0, 50, 240, 10, BLACK)
+        top = LINE0 + 2 * LINE_H
+        d.fill_rect(0, top, W, 3 * LINE_H, BLACK)
         if job:
-            d.text("line {}".format(job.line_no), 2, 50, YELLOW)
+            self._text("line {}".format(job.line_no), 0, line_y(2), YELLOW)
+        x, y = self.app.controller.work_position()
+        self._text("X {:8.2f}".format(x), 0, line_y(3), WHITE)
+        self._text("Y {:8.2f}".format(y), 0, line_y(4), WHITE)
+
+    def _set_message(self, title, colour, text_items):
+        self.message = (title, colour, text_items)
+        self.screen = "message"
 
     # ----- loop --------------------------------------------------------
     def tick(self):
@@ -176,8 +250,12 @@ class UI:
                 self.draw()
             elif event == "job_finished":
                 job = self.app.last_job
-                self.message = "{}: {} (line {})".format(job.name, job.result, job.line_no)
-                self.screen = "message"
+                ok = job.result == "completed"
+                colour = GREEN if ok else (YELLOW if job.result == "cancelled" else RED)
+                items = [(t, WHITE) for t in wrap(job.name, max_lines=2)]
+                items += [(t, colour) for t in wrap(job.result, max_lines=2)]
+                items.append(("line {}".format(job.line_no), GREY))
+                self._set_message("Finished" if ok else "Stopped", colour, items)
                 self.draw()
             elif event == "files_changed" and self.screen == "list":
                 self.reload()
@@ -188,18 +266,17 @@ class UI:
         now = self.clock()
         if ticks_diff(now, self.last_status) >= 500:
             self.last_status = now
-            if self.screen in ("list", "run"):
+            if self.screen == "list":
                 self._status_row()
-                if self.screen == "run":
-                    self._run_line()
-                    self.lcd.show_rows(14, 46)
-                else:
-                    self.lcd.show_rows(14, 10)
-        if self.screen == "list" and self.files and len(self.files[self.index][0]) > CHARS - 2:
+                self.lcd.show_rows(LINE0, LINE_H)
+            elif self.screen == "run":
+                self._run_lines()
+                self.lcd.show_rows(LINE0 + 2 * LINE_H, 3 * LINE_H)
+        if self.screen == "list" and self.files and len(self.files[self.index][0]) > COLS:
             row = self.index - self.top
             if 0 <= row < LIST_ROWS and ticks_diff(now, self.scroll_at) > 800:
                 self._list_row(row)
-                self.lcd.show_rows(LIST_TOP + row * ROW_H, ROW_H)
+                self.lcd.show_rows(LIST_TOP + row * LINE_H, LINE_H)
 
     def _button(self, event):
         if self.screen == "run":
@@ -222,8 +299,8 @@ class UI:
                 except Exception as error:
                     reply = "error:" + str(error)
                 if reply.startswith("error"):
-                    self.message = reply
-                    self.screen = "message"
+                    self._set_message("Error", RED,
+                                      [(t, WHITE) for t in wrap(reply, max_lines=LINES)])
                     self.draw()
             return
         # list

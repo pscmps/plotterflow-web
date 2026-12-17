@@ -12,6 +12,7 @@ from colors import BLACK
 
 WIDTH = 240
 HEIGHT = 135
+CELL = 16  # text2(): the built-in 8x8 font doubled -> 15 columns x 16 px
 
 
 class LCD(framebuf.FrameBuffer):
@@ -25,10 +26,38 @@ class LCD(framebuf.FrameBuffer):
         self.rst = Pin(cfg.LCD_RST_PIN, Pin.OUT, value=1)
         self.bl = Pin(cfg.LCD_BL_PIN, Pin.OUT, value=0)
         self.xo, self.yo = cfg.LCD_X_OFFSET, cfg.LCD_Y_OFFSET
+        self._glyphs = {}
+        self._src = framebuf.FrameBuffer(bytearray(8), 8, 8, framebuf.MONO_HLSB)
+        self._pal = framebuf.FrameBuffer(bytearray(4), 2, 1, framebuf.RGB565)
         self._init()
         self.fill(BLACK)
         self.show()
         self.bl.value(1)
+
+    def _glyph(self, ch):
+        g = self._glyphs.get(ch)
+        if g is None:
+            src = self._src
+            src.fill(0)
+            src.text(ch, 0, 0, 1)
+            g = framebuf.FrameBuffer(bytearray(32), CELL, CELL, framebuf.MONO_HLSB)
+            for yy in range(8):
+                for xx in range(8):
+                    if src.pixel(xx, yy):
+                        g.fill_rect(xx * 2, yy * 2, 2, 2, 1)
+            self._glyphs[ch] = g
+        return g
+
+    def text2(self, s, x, y, c):
+        """Double-size text (16x16 per character), transparent background."""
+        # blit compares the key with the colour *after* the palette lookup,
+        # so the background entry must differ from c (black text included).
+        key = c ^ 0xFFFF
+        self._pal.pixel(0, 0, key)
+        self._pal.pixel(1, 0, c)
+        for ch in s:
+            self.blit(self._glyph(ch), x, y, key, self._pal)
+            x += CELL
 
     def _cmd(self, command, data=None):
         self.cs(0)
