@@ -1,8 +1,15 @@
 """Three-button SD job menu on the 240x135 LCD.
 
+The list shows one file at a time with its pen-path thumbnail (thumbs.py).
 UP/DOWN select a file, ENTER opens the confirmation, ENTER again starts the
 job, UP/DOWN in the confirmation go back. While a job runs, holding ENTER for
 CANCEL_HOLD_MS stops it (motion cleared, pen up, torque off).
+
+While a host drives the plotter over USB (App.usb_busy) the buttons do not
+start jobs and the header shows USB or UPLOAD. Missing thumbnails (uploaded
+files and G-code copied onto the card on a PC alike) are built here a few
+lines per tick, only while the list is shown and nothing else is running, so
+they just appear after a while.
 """
 
 from clock import ticks_diff, ticks_ms
@@ -18,8 +25,10 @@ LINE0 = 19              # first content line (top of an 18 px slot)
 LINE_H = 18
 LINES = 5               # content slots 19..109
 FOOTER_Y = 118          # footer bar 118..134, text at y=119
-LIST_TOP = LINE0 + LINE_H   # list rows below the position line
-LIST_ROWS = 4
+THUMB_X = (W - 160) // 2    # thumbnail box 160x80 below the file name
+THUMB_Y = LINE0 + LINE_H + 1
+BUILD_BUDGET_MS = 8         # thumbnail work per tick
+BUILD_REFRESH_MS = 300      # partial thumbnail redraw while it is being built
 BREAKS = " _-./:"
 
 
@@ -94,15 +103,27 @@ class UI:
         self.files = []
         self.error = None
         self.index = 0
-        self.top = 0
         self.message = ("", GREY, [])
         self.last_status = 0
         self.scroll_at = clock()
+        self.tag = ""
+        self.thumb = None       # (name, bitmap or None)
+        self.checked = {}       # name -> True when its thumbnail is known good
+        self.builder = None
+        self.build_drawn = 0
+        self.frame = None       # work-area rectangle inside the thumbnail
+        self.name_shown = ""
         self.reload()
         self.draw()
 
     # ----- data --------------------------------------------------------
+    def _thumbs(self):
+        return self.app.controller.sd.thumbs
+
     def reload(self):
+        self._stop_builder()
+        self.checked = {}
+        self.thumb = None
         try:
             self.files = self.app.controller.sd.files()
             self.error = None
@@ -116,6 +137,23 @@ class UI:
     def _sync_selection(self):
         self.app.selected = self.files[self.index][0] if self.files else None
         self.scroll_at = self.clock()
+        if self.builder is not None and self.builder.name != self.app.selected:
+            self._stop_builder()  # the newly selected file goes first
+
+    def _selected_thumb(self):
+        name, size = self.files[self.index]
+        if self.thumb is None or self.thumb[0] != name:
+            thumbs = self._thumbs()
+            bitmap = None
+            if thumbs is not None:
+                try:
+                    bitmap = thumbs.load(name, size)
+                except Exception:
+                    bitmap = None
+            if bitmap is not None:
+                self.checked[name] = True
+            self.thumb = (name, bitmap)
+        return self.thumb[1]
 
     # ----- drawing -----------------------------------------------------
     def _text(self, text, x, y, colour):
@@ -138,41 +176,57 @@ class UI:
     def _torque(self):
         return "TQ ON" if self.app.controller.backend.enabled else "TQ OFF"
 
-    def _position_text(self):
-        x, y = self.app.controller.work_position()
-        for fmt in ("X{:.2f} Y{:.2f}", "X{:.1f} Y{:.1f}", "X{:.0f} Y{:.0f}"):
-            text = fmt.format(x, y)
-            if len(text) <= COLS:
-                return text
-        return text[:COLS]
+    def _list_tag(self):
+        if self.app.controller.sd.upload is not None:
+            return "UPLOAD"
+        if self.app.usb_busy():
+            return "USB"
+        return self._torque()
 
-    def _status_row(self):
-        """Position line on the list screen (slot 0)."""
-        self.lcd.fill_rect(0, LINE0, W, LINE_H, BLACK)
-        self._text(self._position_text(), 0, line_y(0), GREY)
+    def _list_header(self):
+        self.tag = self._list_tag()
+        count = "{}/{}".format(self.index + 1, len(self.files)) if self.files else ""
+        title = "SD " + count
+        if len(title) + len(self.tag) + 1 > COLS:
+            title = count
+        colour = YELLOW if self.tag in ("USB", "UPLOAD") else BLUE
+        self._header(title, colour, self.tag)
 
-    def _name_text(self, name, selected):
+    def _name_text(self, name):
         if len(name) <= COLS:
             return name
-        if not selected:
-            return name[:COLS - 1] + "~"
         span = len(name) - COLS + 1
         elapsed = ticks_diff(self.clock(), self.scroll_at) - 800
         offset = 0 if elapsed < 0 else (elapsed // 350) % span
         return name[offset:offset + COLS]
 
-    def _list_row(self, row):
+    def _name_row(self):
+        self.name_shown = self._name_text(self.files[self.index][0])
+        self.lcd.fill_rect(0, LINE0, W, LINE_H, BLACK)
+        self._text(self.name_shown, 0, line_y(0), WHITE)
+
+    def _thumb_box(self):
+        """Thumbnail area: work-area frame plus the stored or partial drawing."""
+        from thumbs import H as TH, W as TW
+
         d = self.lcd
-        i = self.top + row
-        y = LIST_TOP + row * LINE_H
-        d.fill_rect(0, y, W, LINE_H, BLACK)
-        if i >= len(self.files):
-            return
-        selected = i == self.index
-        if selected:
-            d.fill_rect(0, y, W, LINE_H, WHITE)
-        self._text(self._name_text(self.files[i][0], selected), 0, y + 1,
-                   BLACK if selected else WHITE)
+        d.fill_rect(0, THUMB_Y, W, TH, BLACK)
+        name = self.files[self.index][0]
+        bitmap = self._selected_thumb()
+        building = self.builder is not None and self.builder.name == name
+        if bitmap is None and building:
+            bitmap = self.builder.tracer.buf
+        thumbs = self._thumbs()
+        if thumbs is not None:
+            if self.frame is None:
+                self.frame = thumbs.tracer().frame(thumbs.cfg)
+            fx, fy, fw, fh = self.frame
+            d.rect(THUMB_X + fx, THUMB_Y + TH - fy - fh, fw, fh, GREY)
+        if bitmap is not None:
+            d.bitmap(bitmap, TW, TH, THUMB_X, THUMB_Y, WHITE)
+        else:
+            text = "no preview" if thumbs is None else "preview..."
+            self._text(text, (W - CELL * len(text)) // 2, THUMB_Y + (TH - CELL) // 2, GREY)
 
     def _lines(self, items, first=0):
         """items: (text, colour) pairs, each already at most COLS wide."""
@@ -183,26 +237,16 @@ class UI:
         d = self.lcd
         d.fill(BLACK)
         if self.screen == "list":
-            torque = self._torque()
-            count = "{}/{}".format(self.index + 1, len(self.files)) if self.files else ""
-            title = "SD " + count
-            if len(title) + len(torque) + 1 > COLS:
-                title = count
-            self._header(title, BLUE, torque)
-            self._status_row()
+            self._list_header()
             if self.error:
-                self._lines([(t, RED) for t in wrap(self.error, max_lines=3)], 1)
+                self._lines([(t, RED) for t in wrap(self.error, max_lines=3)])
                 self._footer("ENTER: retry")
             elif not self.files:
-                self._lines([("No G-code file", YELLOW), (".gcode .gc .nc", GREY)], 1)
+                self._lines([("No G-code file", YELLOW), (".gcode .gc .nc", GREY)])
                 self._footer("ENTER: reload")
             else:
-                if self.index < self.top:
-                    self.top = self.index
-                elif self.index >= self.top + LIST_ROWS:
-                    self.top = self.index - LIST_ROWS + 1
-                for row in range(LIST_ROWS):
-                    self._list_row(row)
+                self._name_row()
+                self._thumb_box()
                 self._footer("UP/DN  ENT:open")
         elif self.screen == "confirm":
             name, size = self.files[self.index]
@@ -242,10 +286,69 @@ class UI:
         self.message = (title, colour, text_items)
         self.screen = "message"
 
+    # ----- thumbnails built on the device ------------------------------
+    def _stop_builder(self):
+        if self.builder is not None:
+            self.builder.close()
+            self.builder = None
+
+    def _may_build(self):
+        app = self.app
+        return (self.screen == "list" and self.files and not self.error
+                and self._thumbs() is not None and app.job is None and not app.usb_busy())
+
+    def _next_target(self):
+        """Selected file first, then the others in list order; checks at most
+        one thumbnail header per call to keep the tick short."""
+        n = len(self.files)
+        for k in range(n):
+            name, size = self.files[(self.index + k) % n]
+            if self.checked.get(name) is not None:
+                continue
+            self.checked[name] = self._thumbs().valid(name, size)
+            if self.checked[name]:
+                return None
+            return name, size
+        return None
+
+    def _build_tick(self, now):
+        if not self._may_build():
+            self._stop_builder()
+            return
+        from thumbs import Builder
+
+        selected = self.files[self.index][0]
+        try:
+            if self.builder is None:
+                target = self._next_target()
+                if target is None:
+                    return
+                self.builder = Builder(self._thumbs(), self.app.controller.sd, target[0], target[1])
+                self.build_drawn = now
+            builder = self.builder
+            finished = builder.step(BUILD_BUDGET_MS, self.clock, ticks_diff)
+        except Exception:
+            if self.builder is not None:
+                self.checked[self.builder.name] = True  # unreadable: do not retry forever
+            self._stop_builder()
+            return
+        if finished:
+            self.checked[builder.name] = True
+            self.builder = None
+            if builder.name == selected:
+                self.thumb = None
+                self._thumb_box()
+                self.lcd.show_rows(THUMB_Y, 80)
+        elif builder.name == selected and ticks_diff(now, self.build_drawn) >= BUILD_REFRESH_MS:
+            self.build_drawn = now
+            self._thumb_box()
+            self.lcd.show_rows(THUMB_Y, 80)
+
     # ----- loop --------------------------------------------------------
     def tick(self):
         for event in self.app.events:
             if event == "job_started":
+                self._stop_builder()
                 self.screen = "run"
                 self.draw()
             elif event == "job_finished":
@@ -267,16 +370,18 @@ class UI:
         if ticks_diff(now, self.last_status) >= 500:
             self.last_status = now
             if self.screen == "list":
-                self._status_row()
-                self.lcd.show_rows(LINE0, LINE_H)
+                if self._list_tag() != self.tag:
+                    self._list_header()
+                    self.lcd.show_rows(0, HEADER_H)
             elif self.screen == "run":
                 self._run_lines()
                 self.lcd.show_rows(LINE0 + 2 * LINE_H, 3 * LINE_H)
-        if self.screen == "list" and self.files and len(self.files[self.index][0]) > COLS:
-            row = self.index - self.top
-            if 0 <= row < LIST_ROWS and ticks_diff(now, self.scroll_at) > 800:
-                self._list_row(row)
-                self.lcd.show_rows(LIST_TOP + row * LINE_H, LINE_H)
+        if self.screen == "list" and self.files and not self.error:
+            name = self.files[self.index][0]
+            if len(name) > COLS and self._name_text(name) != self.name_shown:
+                self._name_row()  # only when the scroll position moved
+                self.lcd.show_rows(LINE0, LINE_H)
+            self._build_tick(now)
 
     def _button(self, event):
         if self.screen == "run":
@@ -295,7 +400,7 @@ class UI:
                 self.draw()
             elif event == "enter":
                 try:
-                    reply = self.app.start_job(self.files[self.index][0])
+                    reply = self.app.start_job(self.files[self.index][0], "button")
                 except Exception as error:
                     reply = "error:" + str(error)
                 if reply.startswith("error"):
@@ -316,6 +421,7 @@ class UI:
             if self.error or not self.files:
                 self.reload()
                 self.draw()
-            elif self.app.job is None and not self.app.controller.motion.busy():
+            elif self.app.job is None and not self.app.usb_busy():
+                self._stop_builder()
                 self.screen = "confirm"
                 self.draw()

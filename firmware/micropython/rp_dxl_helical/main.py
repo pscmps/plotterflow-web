@@ -19,6 +19,7 @@ from motion import Motion
 from pen import Pen
 from pio_halfduplex import PIOHalfDuplexUART
 from sdstore import SdStore
+from thumbs import Thumbnails
 from servo_backend import XL330PairBackend
 from ui import UI, Buttons
 from xl330 import XL330Bus
@@ -63,7 +64,7 @@ def build():
     motion = Motion(kin, backend, cfg.ACCEL_MM_S2, cfg.JUNCTION_DEVIATION_MM, cfg.SLICE_MS,
                     cfg.VELOCITY_MARGIN, cfg.QUEUE_SIZE, velocity_unit_rpm=unit)
     pen = Pen(cfg.PEN_PWM_PIN, cfg.PEN_PWM_FREQ, cfg.PEN_UP_US, cfg.PEN_DOWN_US, cfg.PEN_DELAY_MS)
-    sd = SdStore(cfg.SD_MOUNT, mount_sd)
+    sd = SdStore(cfg.SD_MOUNT, mount_sd, Thumbnails(cfg.SD_MOUNT, cfg))
     controller = Controller(motion, backend, pen, sd, cfg)
     app = App(controller, out)
     return transport, app

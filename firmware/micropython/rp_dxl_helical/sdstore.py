@@ -29,8 +29,9 @@ def _exists(path):
 
 
 class SdStore:
-    def __init__(self, root="/sd", mount=None):
+    def __init__(self, root="/sd", mount=None, thumbs=None):
         self.root = root.rstrip("/")
+        self.thumbs = thumbs  # thumbs.Thumbnails or None; built later by the UI when idle
         self._mount = mount  # callable that mounts the card, or None if always present
         self.mounted = mount is None
         self.upload = None
@@ -87,6 +88,8 @@ class SdStore:
         if _exists(final):
             os.remove(final)
         os.rename(final + ".part", final)
+        if self.thumbs:
+            self.thumbs.remove(name)  # the old picture; the UI rebuilds it when idle
         return name
 
     def cancel_upload(self):
@@ -110,6 +113,8 @@ class SdStore:
             raise ValueError("bad_filename")
         self.ensure()
         os.remove(self.path(name))
+        if self.thumbs:
+            self.thumbs.remove(name)
 
     def rename(self, old, new):
         if not valid_name(old) or not valid_name(new):
@@ -120,6 +125,9 @@ class SdStore:
         if _exists(self.path(new)):
             raise ValueError("exists")
         os.rename(self.path(old), self.path(new))
+        if self.thumbs:
+            self.thumbs.remove(new)
+            self.thumbs.rename(old, new)
 
     def open(self, name):
         if not valid_name(name):

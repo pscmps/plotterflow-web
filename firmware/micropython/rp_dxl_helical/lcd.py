@@ -59,6 +59,19 @@ class LCD(framebuf.FrameBuffer):
             self.blit(self._glyph(ch), x, y, key, self._pal)
             x += CELL
 
+    def bitmap(self, rows, w, h, x, y, c):
+        """Draw a 1-bit bitmap stored bottom-up (BMP / thumbs.py order),
+        set bits in colour c, clear bits left as they are."""
+        stride = w // 8
+        flipped = bytearray(len(rows))
+        for r in range(h):
+            src = (h - 1 - r) * stride
+            flipped[r * stride:(r + 1) * stride] = rows[src:src + stride]
+        key = c ^ 0xFFFF
+        self._pal.pixel(0, 0, key)
+        self._pal.pixel(1, 0, c)
+        self.blit(framebuf.FrameBuffer(flipped, w, h, framebuf.MONO_HLSB), x, y, key, self._pal)
+
     def _cmd(self, command, data=None):
         self.cs(0)
         self.dc(0)
