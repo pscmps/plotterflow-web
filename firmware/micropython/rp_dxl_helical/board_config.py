@@ -12,9 +12,14 @@ DXL_BAUDRATE = 57_600
 DXL_TIMEOUT_MS = 100
 A_ID = 1  # Shaft A: meshes with C, drives the carriage (Y) differentially.
 B_ID = 2  # Shaft B: fixed nut, drives the gantry (X).
-# Operating Mode 4 (Extended Position) is required. Writing it touches EEPROM,
-# so it is only done when the servo reports another mode.
-AUTO_SET_EXTENDED_MODE = True
+# Multi-turn is required (A turns ~5.3 rev, B ~3.3 rev over the card area).
+# 5 = Current-based Position: multi-turn like 4, plus a force cap (Goal Current)
+#     so a wrong origin or a jam does not push hard; also the basis for homing
+#     against an end stop later. 4 = Extended Position (no cap).
+# Writing the mode touches EEPROM, so it is only done when the servo reports another mode.
+SERVO_MODE = 5
+AUTO_SET_EXTENDED_MODE = True  # set SERVO_MODE automatically on M17
+GOAL_CURRENT_MA = 1750         # force cap per servo (M906 S<mA>); 1750 = XL330 Current Limit (no extra cap yet)
 
 # Servo family on the DATA pin: "xl330" (default) or "sts3215" (spare backend for
 # Feetech STS3215, e.g. the Open Duck Mini servo). Same wiring, same A/B IDs.

@@ -14,16 +14,21 @@ BROADCAST_ID = 0xFE
 
 ADDR_DRIVE_MODE = 10
 ADDR_OPERATING_MODE = 11
+ADDR_CURRENT_LIMIT = 38
 ADDR_VELOCITY_LIMIT = 44
 ADDR_TORQUE_ENABLE = 64
 ADDR_HARDWARE_ERROR = 70
+ADDR_GOAL_CURRENT = 102
 ADDR_PROFILE_ACCELERATION = 108
 ADDR_PROFILE_VELOCITY = 112
 ADDR_GOAL_POSITION = 116
+ADDR_PRESENT_CURRENT = 126
 ADDR_PRESENT_POSITION = 132
 
 MODEL_XL330_M077_T = 1190
 MODE_EXTENDED_POSITION = 4
+MODE_CURRENT_POSITION = 5  # multi-turn like 4, with Goal Current as a force cap
+MULTI_TURN_MODES = (MODE_EXTENDED_POSITION, MODE_CURRENT_POSITION)
 POSITION_LIMIT = 1_048_575
 VELOCITY_UNIT_RPM = 0.229
 DRIVE_MODE_TIME_BASED = 0x04
@@ -119,6 +124,16 @@ class XL330Bus:
 
     def velocity_limit(self, device_id):
         return from_le(self.read(device_id, ADDR_VELOCITY_LIMIT, 4))
+
+    def current_limit(self, device_id):
+        """EEPROM Current Limit in mA (XL330 unit is 1 mA)."""
+        return from_le(self.read(device_id, ADDR_CURRENT_LIMIT, 2))
+
+    def set_goal_current(self, device_id, ma):
+        self.write(device_id, ADDR_GOAL_CURRENT, le16(ma))
+
+    def present_current(self, device_id):
+        return from_le(self.read(device_id, ADDR_PRESENT_CURRENT, 2), signed=True)
 
     def hardware_error(self, device_id):
         return self.read(device_id, ADDR_HARDWARE_ERROR, 1)[0]

@@ -12,7 +12,7 @@ from servo_backend import ServoError
 
 INCH = 25.4
 FIRMWARE = "PlotterFlow MicroPython XL330 Helical"
-CAPS = "G0,G1,G4,G10,G20,G21,G28,G90,G91,G92,M3,M5,M17,M18,M20,M21,M22,M23,M24,M28,M29,M30,M114,M115,M203,M204,M220,M281,M400,M993,STOP"
+CAPS = "G0,G1,G4,G10,G20,G21,G28,G90,G91,G92,M3,M5,M17,M18,M20,M21,M22,M23,M24,M28,M29,M30,M114,M115,M203,M204,M220,M281,M400,M906,M993,STOP"
 
 
 class Controller:
@@ -282,6 +282,25 @@ class Controller:
         if not self.motion.busy() and p.is_down is not None:
             (p.down if p.is_down else p.up)()
         return "ok"
+
+    def _m906(self, words, rest):
+        """Servo force cap (Operating Mode 5): M906 S<mA> both, A<mA>/B<mA> each.
+        Without values it reports the caps and the present currents."""
+        be = self.backend
+        if not hasattr(be, "set_current"):
+            return "error:unsupported:M906"
+        if be.mode != 5:
+            return "error:M906 needs SERVO_MODE 5"
+        if "S" in words:
+            be.set_current(words["S"])
+        for axis, device_id in zip("AB", be.ids):
+            if axis in words:
+                be.set_current(words[axis], device_id)
+        caps = " ".join("{}={}".format(a, be.goal_current[i]) for a, i in zip("AB", be.ids))
+        msg = "[MSG:current mA {}".format(caps)
+        if be.enabled and not self.motion.busy():
+            msg += " present " + " ".join("{}={}".format(a, c) for a, c in zip("AB", be.present_current()))
+        return msg + "]\nok"
 
     def _m220(self, words, rest):
         if "S" in words:

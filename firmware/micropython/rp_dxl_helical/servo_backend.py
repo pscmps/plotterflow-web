@@ -1,6 +1,6 @@
 """XL330 A/B servo pair: enable checks, power-on origin and slice output."""
 
-from xl330 import MODE_EXTENDED_POSITION, MODEL_XL330_M077_T, DRIVE_MODE_TIME_BASED, VELOCITY_UNIT_RPM
+from xl330 import MODE_CURRENT_POSITION, MODEL_XL330_M077_T, MULTI_TURN_MODES, DRIVE_MODE_TIME_BASED, VELOCITY_UNIT_RPM
 
 
 class ServoError(Exception):
@@ -8,11 +8,18 @@ class ServoError(Exception):
 
 
 class XL330PairBackend:
-    def __init__(self, bus, a_id, b_id, max_rpm=90.0, auto_extended=True):
+    def __init__(self, bus, a_id, b_id, max_rpm=90.0, auto_extended=True,
+                 mode=MODE_CURRENT_POSITION, goal_current_ma=1750):
+        if mode not in MULTI_TURN_MODES:
+            raise ValueError("mode must be 4 or 5")
         self.bus = bus
         self.ids = (a_id, b_id)
         self.max_rpm = float(max_rpm)
         self.auto_extended = auto_extended
+        self.mode = mode
+        # Mode 5 only: force cap per servo (mA), clamped to each Current Limit.
+        self.goal_current = {i: int(goal_current_ma) for i in self.ids}
+        self.current_limits = {}
         self.origin = None  # present positions captured at the first enable
         self.enabled = False
         self.limit_rpm = None
@@ -26,13 +33,15 @@ class XL330PairBackend:
             raise ServoError("ID{} model {} is not XL330-M077-T".format(device_id, model))
         if self.bus.drive_mode(device_id) & DRIVE_MODE_TIME_BASED:
             raise ServoError("ID{} uses time-based profile; set Drive Mode bit2=0".format(device_id))
-        if self.bus.operating_mode(device_id) != MODE_EXTENDED_POSITION:
+        if self.bus.operating_mode(device_id) != self.mode:
             if not self.auto_extended:
-                raise ServoError("ID{} is not in Extended Position Mode".format(device_id))
-            self.bus.torque(device_id, False)
-            self.bus.set_operating_mode(device_id, MODE_EXTENDED_POSITION)
-            if self.bus.operating_mode(device_id) != MODE_EXTENDED_POSITION:
-                raise ServoError("ID{} refused Extended Position Mode".format(device_id))
+                raise ServoError("ID{} is not in Operating Mode {}".format(device_id, self.mode))
+            self.bus.torque(device_id, False)  # EEPROM: torque must be off
+            self.bus.set_operating_mode(device_id, self.mode)
+            if self.bus.operating_mode(device_id) != self.mode:
+                raise ServoError("ID{} refused Operating Mode {}".format(device_id, self.mode))
+        if self.mode == MODE_CURRENT_POSITION:
+            self.current_limits[device_id] = self.bus.current_limit(device_id)
         return self.bus.velocity_limit(device_id) * VELOCITY_UNIT_RPM
 
     def enable(self):
@@ -44,12 +53,35 @@ class XL330PairBackend:
         if self.origin is None:
             self.origin = tuple(present)
         for device_id, position in zip(self.ids, present):
+            self._write_current(device_id)
             self.bus.set_profile_acceleration(device_id, 0)
             self.bus.set_profile_velocity(device_id, 1)
             self.bus.set_goal(device_id, position)
             self.bus.torque(device_id, True)
         self.enabled = True
         return present[0] - self.origin[0], present[1] - self.origin[1]
+
+    def _write_current(self, device_id):
+        if self.mode != MODE_CURRENT_POSITION:
+            return
+        limit = self.current_limits.get(device_id)
+        value = max(1, self.goal_current[device_id])
+        if limit:
+            value = min(value, limit)
+        self.goal_current[device_id] = value
+        self.bus.set_goal_current(device_id, value)
+
+    def set_current(self, ma, device_id=None):
+        """Change the force cap (mA) of one or both servos. RAM, allowed with torque on."""
+        if self.mode != MODE_CURRENT_POSITION:
+            raise ServoError("current cap needs Operating Mode 5")
+        for i in ((device_id,) if device_id is not None else self.ids):
+            self.goal_current[i] = int(ma)
+            if self.enabled or i in self.current_limits:
+                self._write_current(i)
+
+    def present_current(self):
+        return tuple(self.bus.present_current(i) for i in self.ids)
 
     def max_rev_s(self):
         rpm = self.max_rpm
