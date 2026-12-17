@@ -138,31 +138,36 @@ const CONTROLLER_PROFILES = {
     development: true,
     firmwareKind: "micropython",
     microPythonFirmware: "rp_dxl_helical",
-    verification: "動作未確認",
-    label: "RP2350-GEEK XL330 ヘリカル差動ペンプロッタ（開発中・動作未確認）",
+    verification: "XL330の応答・回転は実機確認済み。機構に付けての描画は未確認です。",
+    label: "RP2350-GEEK XL330 名刺サイズ ヘリカル差動ペンプロッタ（開発中）",
     phase: "開発中",
-    summary: "RP2350-GEEKのPIOでXL330-M077-T 2台（A/B軸）を直結し、ヘリカルギヤ差動機構（X = B、Y = A − B）をMicroPythonで動かす試作です。PWMペン、本体SD実行、PlotterFlowからのSD転送に対応します。",
+    summary: "名刺サイズのヘリカルギヤ差動ペンプロッタ（RP2350-GEEK＋XL330-M077-T 2台、MicroPython）用です。PlotterFlowは普通のXY G-codeを出し、差動の計算（A・B軸の回転）は本体のファームが行います。",
     notes: [
-      "RP2350-GEEK実機（MicroPython v1.29.0 RPI_PICO2）でUSB起動・M115・M114・LCD一覧画面・?/!/~/Ctrl-Xの応答まで確認済みです。XL330・PIO・SD・ボタンは実機未確認です。",
-      "名刺サイズ版の値です（リード26.697 mm/rev、ソフトリミットX −1〜88・Y −1〜52）。描画範囲の左下（カードの角から2 mm内側）にペンを合わせてから起動します。",
-      "CardputerZero等のGRBL送信ソフト向けに、?（<Idle|MPos:…> の状態報告）、!（減速停止して保持）、~（再開）、Ctrl-X（転送中でなければソフトリセット、Grbl 1.1f… を返す）、$X（ok）に対応します。",
-      "DATAはGP2（57,600 bps固定、ボーレートは変更しません）、A軸=ID1、B軸=ID2、ペンPWMはGP28、ボタンは上GP3・下GP4・決定GP5です。",
-      "接続後のM17時点（電源投入後の最初の1回）が原点です。メカを合わせてから起動してください。M18でトルクを切っても原点は保持されます。",
-      "XだけでもA・B両方が回ります（キャリッジ位置を保つため）。向きが逆の場合はboard_config.pyのA_DIRECTION・B_DIRECTION・COUPLING_SIGNを反転します。",
-      "速度はG-codeのF、M220 S<%>（速度倍率）、M203 S<mm/min>（最高速度）、M204 S<mm/s²>（加速度）で変更できます。モーター回転上限を超える区間は自動で遅くします。",
-      "ペン上はG0 Z1、ペン下はG1 Z0です。M281 U<us> D<us> T<ms>でサーボの上下パルスと待ち時間を変更できます。",
-      "SD転送・SDカード管理はM28/M29、M20、M30、M993です。転送したファイルは本体のボタンで選んで実行します（決定1秒長押しで中止）。",
+      "このプロファイルを選ぶと、編集タブのキャンバスを描画範囲と同じ 87 × 51 mm（名刺 91 × 55 mmの2 mm内側）にします。キャンバスの左下がG-codeの原点 X0 Y0 です。",
+      "送信・SD保存の前に、全行が可動範囲（X −1〜88、Y −1〜52 mm）に入っているか確かめ、1行でも外れていれば何も送りません。ファームのソフトリミットと同じ値です。",
+      "差動（X = B軸、Y = A軸 − B軸）はファームのkinematics.pyで計算します。XだけでもA・B両方が回ります。向きが逆ならboard_config.pyのA_DIRECTION・B_DIRECTION・COUPLING_SIGNを反転します。",
+      "起動前にペンを描画範囲の左下（カードの角から2 mm内側）へ手で合わせます。接続後のM17時点が原点で、M18でトルクを切っても原点は保持されます。",
+      "A軸=ID1、B軸=ID2（DATA GP2、57,600 bps）、ペンPWMはGP28、ボタンは上GP3・下GP4・決定GP5です。",
+      "ペン上はG0 Z1、ペン下はG1 Z0です。上下の待ち時間はファーム側（M281 T<ms>、初期150 ms）で入るので、PlotterFlowの待ち時間は0にしています。",
+      "速度はG-codeのF（移動3000・描画1500 mm/min）です。モーター回転上限（90 rpm）を超える区間はファームが自動で遅くします。M220 S<%>で全体の速度倍率を変えられます。",
+      "送り先を「SDカードへ保存」にすると本体のTFカードへ保存します（M28/M29）。本体の一覧で選ぶと、何もしていない間に作ったサムネイルで軌跡を確認でき、実行中は描いた線とペン位置が表示されます（決定1秒長押しで中止）。",
+      "CardputerZero等のGRBL送信ソフトからの ?・!・~・Ctrl-X にも対応します。USBで描画・転送している間は本体ボタンから開始できません。",
       "Stopは0x85で先読み中の移動を破棄してペンを上げます。切断時はM18でトルクを切ります。"
     ],
     capabilities: { statusPolling: false, microPython: true, fileUpload: true, sdUpload: true, sdManagement: true },
     deviceName: "ボード",
+    // 名刺 91 x 55 mmの2 mm内側。キャンバスの左下が機械の原点（Y反転はキャンバスの高さ基準）。
+    drawingCanvas: { widthMm: 87, heightMm: 51 },
+    // board_config.pyのソフトリミットと同じ値。送る前に全行を確かめる。
+    workArea: { xMin: -1, xMax: 88, yMin: -1, yMax: 52 },
     settings: {
       baudrate: 115200, header: "G21\nG90", footer: "G0 Z1\nM400",
       penUpCommand: "G0 Z1", penDownCommand: "G1 Z0",
+      penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
       okTimeoutMs: 60000, stopStrategy: "cancel-pen-up",
       initializeCommand: "M17\nG21\nG90", disconnectCommand: "M18", jogAutoDisable: false,
       travelFeed: 3000, drawFeed: 1500, jogStep: 1, jogFeed: 1500,
-      sampleInterval: 0.5, optimization: "safe", yFlip: true
+      sampleInterval: 0.5, optimization: "safe", scale: 1, offsetX: 0, offsetY: 0, yFlip: true
     }
   },
   "pico2-drv8835-planar": {
@@ -1224,7 +1229,16 @@ async function sendRthetaArmProgram(result, options) {
   catch (error) { state.rthetaArmTool = undefined; throw error; }
   state.rthetaArmTool = state.stopped || state.jobStopped ? undefined : result.finalTool;
 }
+// 可動範囲を持つプロファイル（ヘリカル等）では、送る前に全行が範囲内か確かめる。
+function workAreaError(code) {
+  const area = activeControllerProfile().workArea, check = window.PlotterFlowWorkArea;
+  if (!area || !check) return null;
+  const hit = check.check(code, area);
+  return hit ? check.message(hit, area) : null;
+}
 async function sendJobProgram(code, options) {
+  const areaError = workAreaError(code);
+  if (areaError) throw new Error(areaError);
   if (!isRthetaArmProfile()) return sendLines(cleanLines(code), options);
   const result = convertForRthetaArm(code);
   if (!confirmRthetaArmStart()) throw new Error("開始時のツール確認が取り消されました");
@@ -2372,6 +2386,8 @@ async function startSending(code, options = {}) {
     catch (error) { log(`RθZ変換エラー: ${error.message}`, "rx"); return toast(`RθZ変換エラー: ${error.message}`); }
   }
   if (rthetaArm) code = rthetaArm.sendLines.join("\n");
+  const areaError = workAreaError(code);
+  if (areaError) { log(`範囲外: ${areaError}`, "rx"); return toast(areaError); }
   const lines = [...sts3215SetupLines(), ...cleanLines(code)]; if (!lines.length) return toast("送信するG-codeがありません");
   if (rthetaArm && !confirmRthetaArmStart()) return toast("送信を取り消しました");
   clearOkWaiters("新しい送信を開始");
@@ -2401,6 +2417,8 @@ async function startSdUpload(code, requestedName) {
   if (state.sdManagementActive) return toast("SDカード管理を終了してから転送してください");
   if (state.sending) return toast("すでに送信中です");
   let lines;
+  const areaError = workAreaError(code);
+  if (areaError) { log(`SD転送前の確認エラー: ${areaError}`, "rx"); return toast(areaError); }
   try { lines = sdUploadLines(isRthetaArmProfile() ? rthetaArmSdCode(code) : code); }
   catch (error) { log(`SD転送前の確認エラー: ${error.message}`, "rx"); return toast(error.message); }
   if (!lines.length) return toast("転送するG-codeがありません");
