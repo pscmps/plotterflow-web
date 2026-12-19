@@ -35,9 +35,12 @@ STS_AUTO_MULTITURN = False     # True: set Phase bit4 (EEPROM) on M17 if missing
 # the OD15 lead 40.045 scaled by 10/15. The large OD15 machine used 40.045.
 LEAD_MM = 26.6966              # mm per shaft revolution (A, B and C).
 PULSES_PER_REV = 4096
-A_DIRECTION = 1                # calibrate: flip to -1 if A turns the wrong way.
+# Origin: lower-right corner of the drawing area seen from above with the control
+# panel at the bottom; X+ away from the panel, Y+ away from the A/B screws.
+# To reverse Y only, flip A_DIRECTION and COUPLING_SIGN together.
+A_DIRECTION = -1               # card plotter: Y ran the wrong way with +1/+1.
 B_DIRECTION = 1                # calibrate: flip to -1 if X moves backwards.
-COUPLING_SIGN = 1              # calibrate: flip if carriage drifts when only X moves.
+COUPLING_SIGN = -1             # A must turn like B when only X moves; flip if the carriage drifts.
 
 # Soft limits relative to the power-on origin (mechanism aligned by hand).
 # Card plotter: start with the pen over the lower-left corner of the drawing area
