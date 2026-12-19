@@ -26,6 +26,9 @@
       try { editor.document = normalizeDocument(saved.document || saved); editor.name = ensureJsonName(saved.name || editor.name); editor.currentId = saved.currentId || null; }
       catch { /* Invalid stale data falls back to a blank document. */ }
     }
+    // 空の30 mm角のままなら、選んでいるプロファイルのサイズから始める。描いたものや自分で決めたサイズは変えない。
+    const blank = editor.document.canvas;
+    if (!editor.document.objects.length && blank.widthMm === 30 && blank.heightMm === 30) editor.document.canvas = defaultCanvas();
     editor.history = [snapshot()];
     bindDrawingEvents(); populateDrawingControls(); refreshDrawingLibrary(); renderDrawing();
     new ResizeObserver(updateCanvasFit).observe($d("#drawingCanvasWrap"));
@@ -459,8 +462,13 @@
   // プロファイル（Rθアームなど）から、描ける範囲に合わせたキャンバスへ切り替える。
   if (typeof window !== "undefined") window.PlotterFlowDrawing = Object.assign(window.PlotterFlowDrawing || {}, {
     setCanvasSize(width, height) { $d("#drawingWidth").value = width; $d("#drawingHeight").value = height; changeCanvasSize(); },
-    refresh() { if ($d("#drawingCanvas")) renderDrawing(); }
+    // 描画は自動保存もするので、保存済みの絵を読む（initDrawing）前に呼ばれたら何もしない。空の絵で上書きしてしまう。
+    refresh() { if (editor.history.length && $d("#drawingCanvas")) renderDrawing(); }
   });
+  function defaultCanvas() {
+    const canvas = typeof activeControllerProfile === "function" ? activeControllerProfile().drawingCanvas : null;
+    return { widthMm: canvas?.widthMm || 30, heightMm: canvas?.heightMm || 30 };
+  }
   function populateDrawingControls() {
     const c = editor.document.canvas; $d("#drawingWidth").value = c.widthMm; $d("#drawingHeight").value = c.heightMm; $d("#drawingName").value = editor.name; syncPreset(); $d("#drawingCoordinates").textContent = `${c.widthMm} × ${c.heightMm} mm`;
   }
@@ -477,7 +485,7 @@
 
   function newDrawing() {
     if (editor.document.objects.length && !confirm("現在の描画を閉じて新規作成しますか？")) return;
-    editor.document = { version: 1, canvas: { widthMm: 30, heightMm: 30 }, objects: [] }; editor.name = "drawing.plotter.json"; editor.currentId = null; editor.selected = -1; editor.history = [snapshot()]; editor.future = []; populateDrawingControls(); refreshDrawingLibrary(); renderDrawing(); setStatus("新規作成しました。");
+    editor.document = { version: 1, canvas: defaultCanvas(), objects: [] }; editor.name = "drawing.plotter.json"; editor.currentId = null; editor.selected = -1; editor.history = [snapshot()]; editor.future = []; populateDrawingControls(); refreshDrawingLibrary(); renderDrawing(); setStatus("新規作成しました。");
   }
   function saveDrawing() {
     editor.name = ensureJsonName($d("#drawingName").value || editor.name);
