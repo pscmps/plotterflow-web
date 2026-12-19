@@ -151,7 +151,7 @@ const CONTROLLER_PROFILES = {
       "サーボは電流制限付きの多回転モード（Operating Mode 5）で使い、M17で自動設定します。力の上限は初期1750 mA（XL330のCurrent Limitと同じ、今は追加の制限なし）で、M906 S<mA>（両軸）・M906 A<mA> B<mA>で変更、M906だけで上限と今の電流を表示します。",
       "Serial画面の「今の位置をゼロ点に」（M428）は、ペンを描画範囲の左下に合わせてから押します。可動範囲の基準も一緒に動きます。「ゼロ点へ戻る」はペンを上げてからX0 Y0へ動きます。",
       "JOGにも可動範囲の制限が効きます。組付け前の確認では「JOG範囲制限を外す」（$20=0）で外せます。通常のG-codeとSDの描画の制限は外れません。",
-      "ペン上はG0 Z1、ペン下はG1 Z0です。上下の待ち時間はファーム側（M281 T<ms>、初期150 ms）で入るので、PlotterFlowの待ち時間は0にしています。",
+      "ペン上はG0 Z1、ペン下はG1 Z0です。サーボの位置は初期化とG-codeの先頭で M281 U1000 D1400 T150（上1000 µs・下1400 µs・待ち150 ms）を送って決めるので、調整するときは設定タブのヘッダーと初期化コマンドの数値を変えます。待ちはファーム側で入るため、PlotterFlowの待ち時間は0です。",
       "速度はG-codeのF（移動3000・描画1500 mm/min）です。モーター回転上限（90 rpm）を超える区間はファームが自動で遅くします。M220 S<%>で全体の速度倍率を変えられます。",
       "送り先を「SDカードへ保存」にすると本体のTFカードへ保存します（M28/M29）。本体の一覧で選ぶと、何もしていない間に作ったサムネイルで軌跡を確認でき、実行中は描いた線とペン位置が表示されます（決定1秒長押しで中止）。",
       "CardputerZero等のGRBL送信ソフトからの ?・!・~・Ctrl-X にも対応します。USBで描画・転送している間は本体ボタンから開始できません。",
@@ -165,11 +165,11 @@ const CONTROLLER_PROFILES = {
     // board_config.pyのソフトリミットと同じ値。送る前に全行を確かめる。
     workArea: { xMin: -1, xMax: 88, yMin: -1, yMax: 52 },
     settings: {
-      baudrate: 115200, header: "G21\nG90", footer: "G0 Z1\nM400",
+      baudrate: 115200, header: "M281 U1000 D1400 T150\nG21\nG90", footer: "G0 Z1\nM400",
       penUpCommand: "G0 Z1", penDownCommand: "G1 Z0",
       penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
       okTimeoutMs: 60000, stopStrategy: "cancel-pen-up",
-      initializeCommand: "M17\nG21\nG90", disconnectCommand: "M18", jogAutoDisable: false,
+      initializeCommand: "M281 U1000 D1400 T150\nM17\nG21\nG90", disconnectCommand: "M18", jogAutoDisable: false,
       travelFeed: 3000, drawFeed: 1500, jogStep: 1, jogFeed: 1500,
       sampleInterval: 0.5, optimization: "safe", scale: 1, offsetX: 0, offsetY: 0, yFlip: true
     }
@@ -502,6 +502,20 @@ function migrateDrv8835ServoDirection() {
   }
   localStorage.setItem(migrationKey, "1");
 }
+// ヘリカル: ペンの上下を入れ替えた（上1000 us・下1400 us）。以前の初期値を保存している場合だけ新しい指令へ直す。
+function migrateHelicalPenCommands() {
+  const key = "plotterflow.helicalPenV1", s = state.settings;
+  if (localStorage.getItem(key)) return;
+  if (s.controllerProfile === "rp2350-geek-xl330-helical") {
+    const pen = "M281 U1000 D1400 T150\n";
+    if (!/^\s*M281/mi.test(s.header)) s.header = pen + s.header;
+    if (!/^\s*M281/mi.test(s.initializeCommand)) s.initializeCommand = pen + s.initializeCommand;
+    if (/^M3 S1400$/i.test(String(s.penUpCommand).trim())) s.penUpCommand = "G0 Z1";
+    if (/^M3 S1000$/i.test(String(s.penDownCommand).trim())) s.penDownCommand = "G1 Z0";
+    saveJSON("plotterflow.settings", s);
+  }
+  localStorage.setItem(key, "1");
+}
 function migrateSts3215DirectAxesProfile() {
   if (state.settings.controllerProfile === "rp2040-geek-sts3215-id2-id3") {
     const oldInitialize = cleanLines(String(state.settings.initializeCommand || ""));
@@ -799,6 +813,7 @@ function init() {
   migrateDrv8835RobustMode();
   migrateDrv8835ServoDirection();
   migrateSts3215DirectAxesProfile();
+  migrateHelicalPenCommands();
   if (!localStorage.getItem("plotterflow.svgOrientationV1")) { state.settings.yFlip = true; saveJSON("plotterflow.settings", state.settings); localStorage.setItem("plotterflow.svgOrientationV1", "1"); }
   $$(".tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   bindSvg(); bindEditor(); bindSettings(); bindSerial(); bindDevelopment(); bindRthetaArmSettings(); bindRthetaPreview(); bindRthetaTeach(); bindJobs();

@@ -62,8 +62,8 @@ QUEUE_SIZE = 32
 # Pen: hobby PWM servo on a spare GPIO.
 PEN_PWM_PIN = 28
 PEN_PWM_FREQ = 50
-PEN_UP_US = 1400
-PEN_DOWN_US = 1000
+PEN_UP_US = 1000
+PEN_DOWN_US = 1400
 PEN_DELAY_MS = 150
 PEN_Z_THRESHOLD = 0.5          # Z <= threshold means pen down.
 
