@@ -21,6 +21,8 @@ class XL330PairBackend:
         self.auto_extended = auto_extended
         self.mode = mode
         self.p_gain = int(p_gain)
+        self.known = False    # our P gain has been written since power-up
+        self.restarted = []   # servos (0 = A, 1 = B) that enable() found restarted
         # Mode 5 only: force cap per servo (mA), clamped to each Current Limit.
         self.goal_current = {i: int(goal_current_ma) for i in self.ids}
         self.current_limits = {}
@@ -38,6 +40,18 @@ class XL330PairBackend:
             except Exception:
                 pass
         return ServoError("ID{} no reply ({})".format(device_id, error))
+
+    def lost_power(self, index):
+        """True when the servo restarted since enable(): its RAM (P gain) is back to the
+        default. It then has torque off and, as Sync Write has no reply, ignores every
+        move without any error."""
+        if not self.p_gain:
+            return False
+        device_id = self.ids[index]
+        try:
+            return self.bus.position_p_gain(device_id) != self.p_gain
+        except Exception as error:
+            raise self._fault(device_id, error)
 
     def present_one(self, index):
         """Pulse offset of servo A (0) or B (1) from the origin."""
@@ -72,6 +86,7 @@ class XL330PairBackend:
         Returns the present (a, b) pulse offsets from the origin."""
         limits = [self._check(i) for i in self.ids]
         self.limit_rpm = min(limits) if all(limits) else None
+        self.restarted = [k for k in (0, 1) if self.known and self.lost_power(k)]
         present = [self.bus.present_position(i) for i in self.ids]
         if self.origin is None:
             self.origin = tuple(present)
@@ -84,6 +99,7 @@ class XL330PairBackend:
             self.bus.set_goal(device_id, position)
             self.bus.torque(device_id, True)
         self.enabled = True
+        self.known = True
         return present[0] - self.origin[0], present[1] - self.origin[1]
 
     def _write_current(self, device_id):

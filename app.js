@@ -148,11 +148,12 @@ const CONTROLLER_PROFILES = {
       "差動（X = B軸、Y = A軸 − B軸）はファームのkinematics.pyで計算します。XだけでもA・B両方が回ります。Yだけ逆ならboard_config.pyのA_DIRECTIONとCOUPLING_SIGNを両方反転します。",
       "起動前にペンを描画範囲の原点の角（操作パネルを手前に置いて見た右下、カードの角から2 mm内側）へ手で合わせます。接続後のM17時点が原点で、M18でトルクを切っても原点は保持されます。",
       "A軸=ID1、B軸=ID2（DATA GP2、57,600 bps）、ペンPWMはGP28、ボタンは上GP3・下GP4・決定GP5です。",
-      "サーボは電流制限付きの多回転モード（Operating Mode 5）で使い、M17で自動設定します。力の上限は初期1750 mA（XL330のCurrent Limitと同じ、今は追加の制限なし）で、M906 S<mA>（両軸）・M906 A<mA> B<mA>で変更、M906だけで上限と今の電流を表示します。",
-      "Serial画面の「壁当てで原点出し」（$H）は、ガントリー→キャリッジの順に端の壁へ当てて原点を決めます。食い込まないよう、当てるときは弱く（400 mA）、戻すときは強く（1200 mA）動かします。途中で止めるときはジョグのSTOPを押します。",
+      "サーボは電流制限付きの多回転モード（Operating Mode 5）で使い、M17で自動設定します。力の上限は、接続時の初期化で1台900 mA（M906 S900）にします。5Vの電源が弱いと、動いた瞬間の電圧低下でサーボが保護停止するためです（ファーム単体の初期値は1750 mA）。5V 3A以上の電源を使い、それでも止まるときは下げます。M906 S<mA>（両軸）・M906 A<mA> B<mA>で変更、M906だけで上限と今の電流を表示します。",
+      "エラーの見方: 「voltage」は5Vの落ち込み、「overload」は重すぎて保護停止（どちらもサーボの5Vを入れ直して原点出しからやり直し）、「restarted」は5Vの瞬断（原点出しをやり直し）、「mm behind」は指令から8 mm以上の遅れ（渋いか、M906の値が小さい）です。",
+      "Serial画面の「壁当てで原点出し」（$H）は、ガントリー→キャリッジの順に端の壁へ当てて原点を決めます。食い込まないよう、当てるときは弱く（ガントリー400 mA、キャリッジ1200 mA）、戻すときは強く（1200 / 1750 mA）動かします。途中で止めるときはジョグのSTOPを押します。",
       "手で合わせるときは「今の位置をゼロ点に」（M428）を使います。ペンを原点の角（操作パネルを手前に置いて見た右下）に合わせてから押します。可動範囲の基準も一緒に動きます。「ゼロ点へ戻る」はペンを上げてからX0 Y0へ動きます。",
       "JOGにも可動範囲の制限が効きます。組付け前の確認では「JOG範囲制限を外す」（$20=0）で外せます。通常のG-codeとSDの描画の制限は外れません。",
-      "ペン上はG0 Z1、ペン下はG1 Z0です。サーボの位置は初期化とG-codeの先頭で M281 U1000 D1400 T150（上1000 µs・下1400 µs・待ち150 ms）を送って決めるので、調整するときは設定タブのヘッダーと初期化コマンドの数値を変えます。待ちはファーム側で入るため、PlotterFlowの待ち時間は0です。",
+      "ペン上はG0 Z1、ペン下はG1 Z0です。サーボの位置は初期化とG-codeの先頭で M281 U1000 D1400 T150（上1000 µs・下1400 µs・待ち150 ms）を送って決めるので、調整するときは設定タブのヘッダーと初期化コマンドの数値を変えます。上げるときは60 µsだけ行き過ぎてから戻し、止まったときの高音を抑えます（M281 B<µs>で変更、B0で無効）。待ちはファーム側で入るため、PlotterFlowの待ち時間は0です。",
       "速度はG-codeのF（移動3000・描画1500 mm/min）です。モーター回転上限（90 rpm）を超える区間はファームが自動で遅くします。M220 S<%>で全体の速度倍率を変えられます。",
       "送り先を「SDカードへ保存」にすると本体のTFカードへ保存します（M28/M29）。本体の一覧で選ぶと、何もしていない間に作ったサムネイルで軌跡を確認でき、実行中は描いた線とペン位置が表示されます（決定1秒長押しで中止）。",
       "CardputerZero等のGRBL送信ソフトからの ?・!・~・Ctrl-X にも対応します。USBで描画・転送している間は本体ボタンから開始できません。",
@@ -170,7 +171,7 @@ const CONTROLLER_PROFILES = {
       penUpCommand: "G0 Z1", penDownCommand: "G1 Z0",
       penUpDelay: 0, penDownDelay: 0, penUpClearanceDelay: 0, upDelayMode: "fixed",
       okTimeoutMs: 60000, stopStrategy: "cancel-pen-up",
-      initializeCommand: "M281 U1000 D1400 T150\nM17\nG21\nG90", disconnectCommand: "M18", jogAutoDisable: false,
+      initializeCommand: "M281 U1000 D1400 T150\nM906 S900\nM17\nG21\nG90", disconnectCommand: "M18", jogAutoDisable: false,
       travelFeed: 3000, drawFeed: 1500, jogStep: 1, jogFeed: 1500,
       sampleInterval: 0.5, optimization: "safe", scale: 1, offsetX: 0, offsetY: 0, yFlip: true
     }
@@ -504,6 +505,17 @@ function migrateDrv8835ServoDirection() {
   localStorage.setItem(migrationKey, "1");
 }
 // ヘリカル: ペンの上下を入れ替えた（上1000 us・下1400 us）。以前の初期値を保存している場合だけ新しい指令へ直す。
+// 接続時に電流の上限を下げる行を、保存済みの初期化コマンドにも足す（M906を自分で書いていれば触らない）。
+function migrateHelicalCurrentCap() {
+  const key = "plotterflow.helicalCurrentV1", s = state.settings;
+  if (localStorage.getItem(key)) return;
+  if (s.controllerProfile === "rp2350-geek-xl330-helical" && !/^\s*M906/mi.test(s.initializeCommand)) {
+    s.initializeCommand = /^\s*M17\b/mi.test(s.initializeCommand)
+      ? s.initializeCommand.replace(/^\s*M17\b/mi, "M906 S900\nM17") : "M906 S900\n" + s.initializeCommand;
+    saveJSON("plotterflow.settings", s);
+  }
+  localStorage.setItem(key, "1");
+}
 function migrateHelicalPenCommands() {
   const key = "plotterflow.helicalPenV1", s = state.settings;
   if (localStorage.getItem(key)) return;
@@ -815,6 +827,7 @@ function init() {
   migrateDrv8835ServoDirection();
   migrateSts3215DirectAxesProfile();
   migrateHelicalPenCommands();
+  migrateHelicalCurrentCap();
   if (!localStorage.getItem("plotterflow.svgOrientationV1")) { state.settings.yFlip = true; saveJSON("plotterflow.settings", state.settings); localStorage.setItem("plotterflow.svgOrientationV1", "1"); }
   $$(".tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   bindSvg(); bindEditor(); bindSettings(); bindSerial(); bindDevelopment(); bindRthetaArmSettings(); bindRthetaPreview(); bindRthetaTeach(); bindJobs();

@@ -65,7 +65,8 @@ def build():
     unit = getattr(backend, "velocity_unit_rpm", None) or 0.229
     motion = Motion(kin, backend, cfg.ACCEL_MM_S2, cfg.JUNCTION_DEVIATION_MM, cfg.SLICE_MS,
                     cfg.VELOCITY_MARGIN, cfg.QUEUE_SIZE, velocity_unit_rpm=unit)
-    pen = Pen(cfg.PEN_PWM_PIN, cfg.PEN_PWM_FREQ, cfg.PEN_UP_US, cfg.PEN_DOWN_US, cfg.PEN_DELAY_MS)
+    pen = Pen(cfg.PEN_PWM_PIN, cfg.PEN_PWM_FREQ, cfg.PEN_UP_US, cfg.PEN_DOWN_US, cfg.PEN_DELAY_MS,
+              getattr(cfg, "PEN_UP_BACK_US", 0))
     sd = SdStore(cfg.SD_MOUNT, mount_sd, Thumbnails(cfg.SD_MOUNT, cfg))
     controller = Controller(motion, backend, pen, sd, cfg)
     app = App(controller, out)

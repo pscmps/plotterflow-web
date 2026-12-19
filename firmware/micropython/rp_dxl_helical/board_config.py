@@ -59,8 +59,14 @@ Y_MAX_MM = 52.0
 # travel of about 88.3 x 50.9 mm, so X has ~0.65 mm and Y almost nothing to spare.
 # The 45 deg screws wedge into the wall when pushed hard (600 mA at 600 mm/min did),
 # so touch gently and pull back with more force than was used to touch.
-HOME_CURRENT_MA = 400          # force cap while running towards a wall
-HOME_BACKOFF_MA = 1200         # force cap while backing off
+# The force follows the position error (about 450 mA per mm at P gain 800), so the
+# allowed lag must match the current: the carriage (shimmed, tight) needs both higher.
+HOME_CURRENT_X_MA = 400        # force cap while running towards the gantry wall
+HOME_CURRENT_Y_MA = 1200       # same for the carriage
+HOME_LAG_X_MM = 0.5            # standing still this far behind the command = wall
+HOME_LAG_Y_MM = 2.8
+HOME_BACKOFF_X_MA = 1200       # force cap while backing off
+HOME_BACKOFF_Y_MA = 1750
 HOME_FEED_MM_MIN = 360.0       # first touch and back-off
 HOME_SLOW_MM_MIN = 180.0       # second touch
 HOME_TRAVEL_X_MM = 95.0        # give up if no wall within this distance
@@ -85,6 +91,7 @@ PEN_PWM_FREQ = 50
 PEN_UP_US = 1000
 PEN_DOWN_US = 1400
 PEN_DELAY_MS = 150
+PEN_UP_BACK_US = 60            # lift this much too far, then come back (stops the hum); 0 = off
 PEN_Z_THRESHOLD = 0.5          # Z <= threshold means pen down.
 
 # On-board LCD (ST7789 240x135), TF card and buttons.

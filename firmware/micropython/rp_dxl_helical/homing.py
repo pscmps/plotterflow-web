@@ -11,12 +11,14 @@ from clock import ticks_add, ticks_diff
 from servo_backend import ServoError
 
 SAMPLE_MS = 40        # one 4-byte read (about 5 ms at 57,600 bps) per sample
-LAG_MM = 0.5          # command ahead of the servo by this much...
-STILL_MM = 0.04       # ...while it moved less than this between samples
-STALL_SAMPLES = 2
-SETTLE_MM = 0.5       # back-off must end this close to the command...
+STILL_MM = 0.04       # standing still = less than this between samples
+STALL_SAMPLES = (2, 6)  # X, Y: a tight carriage may hesitate before it starts
+MAX_SPOTS = 4         # tight spots passed on the way to one wall
+SETTLE_MM = (0.5, 1.5)  # X, Y: back-off must end this close to the command...
 SETTLE_MS = 1500      # ...within this time after its nominal end
-BACKOFF_MM = 3.0
+BACKOFF_MM = (3.0, 4.0)  # X, Y
+PAST_MM = 4.0         # slow touch: search this far beyond the back-off
+MIN_RUN_MM = 1.0      # a slow touch that got less far never left its place
 AGREE_MM = 0.3        # two slow touches in a row must agree this well
 MAX_TOUCHES = 5
 
@@ -81,12 +83,14 @@ class Homing:
         self.m.enqueue(x + (distance if axis == 0 else 0.0), y + (distance if axis else 0.0), speed)
 
     def _touch(self, axis, distance, speed):
-        """Run towards minus until the servo stalls; the wall is then self.wall."""
-        name = "XY"[axis]
+        """Run towards minus until the servo stalls; the wall is then self.wall
+        (None: ran the whole distance without one)."""
         start = self.m.y if axis else self.m.x
         servo = 1 - axis  # X is servo B (index 1); Y alone turns only servo A (index 0)
         mm = self.m.kin.lead / self.m.kin.ppr
-        self._cap(self.c.cfg.HOME_CURRENT_MA)
+        cfg = self.c.cfg
+        lag = cfg.HOME_LAG_Y_MM if axis else cfg.HOME_LAG_X_MM
+        self._cap(cfg.HOME_CURRENT_Y_MA if axis else cfg.HOME_CURRENT_X_MA)
         self._go(axis, -distance, speed)
         last = self.be.present_one(servo)
         still = 0
@@ -95,14 +99,16 @@ class Homing:
                 yield
             now = self.be.present_one(servo)
             goal = self.m.last_pulses[servo]
-            if abs(goal - now) * mm > LAG_MM and abs(now - last) * mm < STILL_MM:
-                still += 1
-                if still >= STALL_SAMPLES:
-                    break
-            else:
+            if abs(now - last) * mm >= STILL_MM:
                 still = 0
-                if not self.m.busy() and abs(goal - now) * mm < LAG_MM:
-                    raise HomeError("home:{} no wall".format(name))
+            elif abs(goal - now) * mm > lag:
+                still += 1
+                if still >= STALL_SAMPLES[axis]:
+                    break
+            elif not self.m.busy():
+                self._sync()
+                self.wall = None
+                return
             last = now
         self._sync()
         self.wall = self.m.y if axis else self.m.x
@@ -137,24 +143,26 @@ class Homing:
         the gantry too. Move the carriage a little first, whichever way it can go."""
         cfg = self.c.cfg
         speed = cfg.HOME_FEED_MM_MIN / 60.0
-        for distance, ma in ((-BACKOFF_MM, cfg.HOME_CURRENT_MA), (BACKOFF_MM, cfg.HOME_CURRENT_MA),
-                             (-BACKOFF_MM, cfg.HOME_BACKOFF_MA), (BACKOFF_MM, cfg.HOME_BACKOFF_MA)):
+        step = BACKOFF_MM[1]
+        for distance, ma in ((-step, cfg.HOME_CURRENT_Y_MA), (step, cfg.HOME_CURRENT_Y_MA),
+                             (-step, cfg.HOME_BACKOFF_Y_MA), (step, cfg.HOME_BACKOFF_Y_MA)):
             before = self.m.y
             for _ in self._push(1, distance, speed, ma):
                 yield
             self._sync()
-            if abs(self.m.y - before) > BACKOFF_MM - SETTLE_MM:
+            if abs(self.m.y - before) > step - SETTLE_MM[1]:
                 return
         raise HomeError("home:Y blocked")
 
     def _away(self, axis, distance, speed):
         # More force than the touch: pulls out of a wedge.
-        for _ in self._push(axis, distance, speed, self.c.cfg.HOME_BACKOFF_MA):
+        ma = self.c.cfg.HOME_BACKOFF_Y_MA if axis else self.c.cfg.HOME_BACKOFF_X_MA
+        for _ in self._push(axis, distance, speed, ma):
             yield
         a, b = self.be.present()
         x, y = self.be_xy(a, b)
         short = (self.m.y - y) if axis else (self.m.x - x)
-        if abs(short) > SETTLE_MM:
+        if abs(short) > SETTLE_MM[axis]:
             # ran: distance before the stall; back: real / wanted back-off;
             # lag and mA per servo tell which shaft is tight.
             mm = self.m.kin.lead / self.m.kin.ppr
@@ -166,25 +174,41 @@ class Homing:
     def _axis(self, axis, travel, offset):
         cfg = self.c.cfg
         fast, slow = cfg.HOME_FEED_MM_MIN / 60.0, cfg.HOME_SLOW_MM_MIN / 60.0
-        for _ in self._touch(axis, travel, fast):
-            yield
-        first = self.wall
+        name = "XY"[axis]
+        back = BACKOFF_MM[axis]
+        first = None
         seen = []  # slow touches relative to the fast one; minus = farther
+        spots = 0
         while True:
-            for _ in self._away(axis, BACKOFF_MM, fast):
+            if first is None:
+                for _ in self._touch(axis, travel, fast):
+                    yield
+                if self.wall is None:
+                    raise HomeError("home:{} no wall".format(name))
+                first = self.wall
+                seen = []
+            for _ in self._away(axis, back, fast):
                 yield
-            for _ in self._touch(axis, 2 * BACKOFF_MM, slow):
+            for _ in self._touch(axis, back + PAST_MM, slow):
                 yield
+            if self.wall is None:  # went through: that was a tight spot, look further
+                first = None
+                spots += 1
+                if spots > MAX_SPOTS:
+                    raise HomeError("home:{} tight in {} places".format(name, spots))
+                continue
+            if self.ran < MIN_RUN_MM:  # friction, not a wall: never take it as the origin
+                raise HomeError("home:{} too tight, moved {:.1f} mm".format(name, self.ran))
             seen.append(self.wall - first)
             if len(seen) > 1 and abs(seen[-1] - seen[-2]) <= AGREE_MM:
                 break
             if len(seen) >= MAX_TOUCHES:
                 raise HomeError("home:{} touches differ {} mm".format(
-                    "XY"[axis], " ".join("{:+.2f}".format(v) for v in seen)))
+                    name, " ".join("{:+.2f}".format(v) for v in seen)))
         # Leave the wall completely (proves it is not wedged), then come back to the offset.
-        for _ in self._away(axis, BACKOFF_MM, fast):
+        for _ in self._away(axis, back, fast):
             yield
-        for _ in self._away(axis, offset - BACKOFF_MM, slow):
+        for _ in self._away(axis, offset - back, slow):
             yield
 
     def _run(self):

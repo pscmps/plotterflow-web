@@ -4,6 +4,7 @@ Kept free of machine-specific imports so the whole loop runs in host tests.
 """
 
 from clock import ticks_diff
+from servo_backend import ServoError
 
 STOP_BYTE = 0x85
 CANCEL_UPLOAD_BYTE = 0x18  # also the GRBL soft reset when no upload is running
@@ -210,4 +211,19 @@ class App:
                         self.events.append("files_changed")
         elif self.job is not None:
             self._job_step()
-        return self.controller.motion.tick(now_us)
+        self.controller.pen.tick(self.controller.now())
+        sent = self.controller.motion.tick(now_us)
+        try:
+            self.controller.watch()
+        except ServoError as error:
+            self._servo_fault(str(error))
+        return sent
+
+    def _servo_fault(self, text):
+        self.controller.pen.up()
+        self.controller.disable()
+        if self.job is not None:
+            self._end_job("error servo:" + text)
+        elif self.lines:
+            self.lines.pop(0)  # its answer is the error
+        self.write("error:servo:" + text)

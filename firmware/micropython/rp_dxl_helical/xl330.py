@@ -35,6 +35,11 @@ VELOCITY_UNIT_RPM = 0.229
 DRIVE_MODE_TIME_BASED = 0x04
 
 
+ATTEMPTS = 4
+READ_TIMEOUT_MS = 40   # a 4-byte read takes about 5 ms at 57,600 bps
+STATUS_CRC_ERROR = 3  # the servo got a garbled command
+
+
 class DynamixelStatusError(OSError):
     def __init__(self, device_id, error):
         super().__init__("DYNAMIXEL ID {} error 0x{:02X}".format(device_id, error))
@@ -86,9 +91,27 @@ def motion_sync_packet(items):
 class XL330Bus:
     def __init__(self, transport):
         self.transport = transport
+        self.retries = 0  # replies lost or garbled and asked again (shown by M906)
 
     def _request(self, device_id, instruction, parameters=b""):
-        response = self.transport.exchange(build_packet(device_id, instruction, parameters))
+        """One command and its reply. A reply lost to motor noise (a stalled servo
+        draws over 1 A next to the data line) is asked for again; every command used
+        here sets or reads an absolute value, so repeating it is harmless."""
+        for attempt in range(ATTEMPTS):
+            try:
+                return self._request_once(device_id, instruction, parameters)
+            except Exception as error:  # OSError, ProtocolError, CRCError
+                code = getattr(error, "error", None)
+                if attempt == ATTEMPTS - 1 or (code is not None and code != STATUS_CRC_ERROR):
+                    raise  # gone for good, or a real answer from the servo
+                self.retries += 1
+
+    def _request_once(self, device_id, instruction, parameters):
+        packet = build_packet(device_id, instruction, parameters)
+        if instruction == INST_READ:
+            response = self.transport.exchange(packet, READ_TIMEOUT_MS)
+        else:
+            response = self.transport.exchange(packet)
         status = parse_status_packet(response)
         if status["id"] != device_id:
             raise OSError("reply from ID {} instead of {}".format(status["id"], device_id))
@@ -140,6 +163,9 @@ class XL330Bus:
 
     def set_position_p_gain(self, device_id, gain):
         self.write(device_id, ADDR_POSITION_P_GAIN, le16(gain))
+
+    def position_p_gain(self, device_id):
+        return from_le(self.read(device_id, ADDR_POSITION_P_GAIN, 2))
 
     def present_current(self, device_id):
         return from_le(self.read(device_id, ADDR_PRESENT_CURRENT, 2), signed=True)

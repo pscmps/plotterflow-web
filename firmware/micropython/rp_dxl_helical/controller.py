@@ -15,6 +15,9 @@ INCH = 25.4
 FIRMWARE = "PlotterFlow MicroPython XL330 Helical"
 CAPS = "G0,G1,G4,G10,G20,G21,G28,G90,G91,G92,M3,M5,M17,M18,M20,M21,M22,M23,M24,M28,M29,M30,M114,M115,M203,M204,M220,M281,M400,M428,M906,M993,STOP"
 
+WATCH_MS = 100         # one 5 ms read per this time while moving
+LAG_LIMIT_MM = 8.0     # a healthy fast move lags about 3 mm
+
 
 class Controller:
     def __init__(self, motion, backend, pen, sd, cfg, clock_ms=ticks_ms):
@@ -28,6 +31,10 @@ class Controller:
         self.absolute = True
         self.mm = True
         self.homing = None       # Homing while $H runs
+        self.lost = False        # a servo restarted: the origin is only a guess until $H / M428
+        self._watch_at = None
+        self._watch_step = 0
+        self._moved_at = None
         self.jog_limits = True   # $20=0: jogs ignore the soft limits (RAM, on again at boot)
         self.motion_mode = "G0"
         self.feed = cfg.DEFAULT_FEED_MM_MIN / 60.0
@@ -53,7 +60,19 @@ class Controller:
         return self.motion.x - self.ox, self.motion.y - self.oy
 
     def enable(self):
+        last = self.motion.last_pulses
         a, b = self.backend.enable()
+        restarted = getattr(self.backend, "restarted", ())
+        if restarted:
+            # Its turn count is gone. Assume it stands where it was told to be, so that
+            # a jog stays a small move, but do not draw before homing.
+            self.lost = True
+            origin, now = list(self.backend.origin), [a, b]
+            for k in restarted:
+                origin[k] += now[k] - last[k]
+                now[k] = last[k]
+            self.backend.origin = tuple(origin)
+            a, b = now
         self.motion.max_motor_rev_s = self.backend.max_rev_s()
         if self.backend.limit_rpm:
             # Never ask for more than the servo's own Velocity Limit (the slice
@@ -66,6 +85,35 @@ class Controller:
         self.homing = None
         self.motion.stop()
         self.backend.disable()
+
+    def check_power(self):
+        for k in (0, 1):
+            if self.backend.lost_power(k):
+                raise ServoError("ID{} restarted (5 V dropped): run $H".format(self.backend.ids[k]))
+
+    def watch(self):
+        """While moving and shortly after: did a servo restart, or is it left behind?
+        One short read every WATCH_MS. Raises ServoError."""
+        be, now = self.backend, self.now()
+        if not be.enabled or self.homing is not None or not hasattr(be, "lost_power"):
+            return
+        busy = self.motion.busy()
+        if busy:
+            self._moved_at = now
+        if self._moved_at is None or ticks_diff(now, self._moved_at) > 1000:
+            return
+        if self._watch_at is not None and ticks_diff(now, self._watch_at) < WATCH_MS:
+            return
+        self._watch_at = now
+        self._watch_step = (self._watch_step + 1) % 4
+        k = self._watch_step // 2
+        if self._watch_step % 2:
+            if be.lost_power(k):
+                raise ServoError("ID{} restarted (5 V dropped): run $H".format(be.ids[k]))
+            return
+        lag = abs(self.motion.last_pulses[k] - be.present_one(k)) * self.kin.lead / self.kin.ppr
+        if lag > LAG_LIMIT_MM:
+            raise ServoError("ID{} is {:.1f} mm behind: too tight or M906 too low".format(be.ids[k], lag))
 
     def stop(self):
         """Realtime 0x85: drop queued motion and lift the pen."""
@@ -182,6 +230,13 @@ class Controller:
             if self.motion.busy():
                 return None
             self.enable()
+            if self.lost and jog and has_xy:
+                self._pending = None  # planned from the old position: plan again
+                return None
+        if has_xy and not self.motion.busy() and hasattr(self.backend, "lost_power"):
+            self.check_power()
+        if self.lost and has_xy and not jog:
+            raise ValueError("servo lost power: run $H first")
         if has_z:
             want_down = tz <= self.z_threshold
             if want_down != self.pen.is_down:
@@ -242,6 +297,7 @@ class Controller:
         self.backend.set_origin(a, b)
         self.motion.set_position(0.0, 0.0)
         self.ox = self.oy = 0.0
+        self.lost = False
 
     def _commit(self, command, feed):
         self.motion_mode = command
@@ -358,6 +414,8 @@ class Controller:
             p.down_us = int(words["D"])
         if "T" in words:
             p.delay_ms = int(words["T"])
+        if "B" in words:
+            p.back_us = max(0, min(300, int(words["B"])))
         if "Z" in words:
             self.z_threshold = words["Z"]
         if not self.motion.busy() and p.is_down is not None:
@@ -381,6 +439,9 @@ class Controller:
         msg = "[MSG:current mA {}".format(caps)
         if be.enabled and not self.motion.busy():
             msg += " present " + " ".join("{}={}".format(a, c) for a, c in zip("AB", be.present_current()))
+        lost = getattr(be.bus, "retries", 0)
+        if lost:
+            msg += " resent {}".format(lost)  # replies lost to noise since power-up
         return msg + "]\nok"
 
     def _m220(self, words, rest):
