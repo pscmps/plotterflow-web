@@ -18,6 +18,9 @@ B_ID = 2  # Shaft B: fixed nut, drives the gantry (X).
 #     against an end stop later. 4 = Extended Position (no cap).
 # Writing the mode touches EEPROM, so it is only done when the servo reports another mode.
 SERVO_MODE = 5
+# Mode 5 starts with P = 200 (RAM), half of mode 4: 1.7 mm of error gave only ~190 mA,
+# too weak to leave a wall. Written on every M17. Lower it if the axes buzz; 0 = leave it.
+POSITION_P_GAIN = 800
 AUTO_SET_EXTENDED_MODE = True  # set SERVO_MODE automatically on M17
 GOAL_CURRENT_MA = 1750         # force cap per servo (M906 S<mA>); 1750 = XL330 Current Limit (no extra cap yet)
 
@@ -50,6 +53,20 @@ X_MIN_MM = -1.0
 X_MAX_MM = 88.0
 Y_MIN_MM = -1.0
 Y_MAX_MM = 52.0
+
+# Homing against the end walls ($H, homing.py): X- (towards the panel), then Y- (towards
+# the A/B screws). Offset = wall to X0 / Y0; CAD: the drawing area is centred in a pen
+# travel of about 88.3 x 50.9 mm, so X has ~0.65 mm and Y almost nothing to spare.
+# The 45 deg screws wedge into the wall when pushed hard (600 mA at 600 mm/min did),
+# so touch gently and pull back with more force than was used to touch.
+HOME_CURRENT_MA = 400          # force cap while running towards a wall
+HOME_BACKOFF_MA = 1200         # force cap while backing off
+HOME_FEED_MM_MIN = 360.0       # first touch and back-off
+HOME_SLOW_MM_MIN = 180.0       # second touch
+HOME_TRAVEL_X_MM = 95.0        # give up if no wall within this distance
+HOME_TRAVEL_Y_MM = 60.0
+HOME_OFFSET_X_MM = 0.6         # calibrate
+HOME_OFFSET_Y_MM = 0.1         # calibrate
 
 # Motion. All are adjustable at runtime with M203/M204/M220.
 DEFAULT_FEED_MM_MIN = 1500.0

@@ -18,6 +18,7 @@ ADDR_CURRENT_LIMIT = 38
 ADDR_VELOCITY_LIMIT = 44
 ADDR_TORQUE_ENABLE = 64
 ADDR_HARDWARE_ERROR = 70
+ADDR_POSITION_P_GAIN = 84
 ADDR_GOAL_CURRENT = 102
 ADDR_PROFILE_ACCELERATION = 108
 ADDR_PROFILE_VELOCITY = 112
@@ -34,7 +35,7 @@ VELOCITY_UNIT_RPM = 0.229
 DRIVE_MODE_TIME_BASED = 0x04
 
 
-class DynamixelStatusError(Exception):
+class DynamixelStatusError(OSError):
     def __init__(self, device_id, error):
         super().__init__("DYNAMIXEL ID {} error 0x{:02X}".format(device_id, error))
         self.device_id = device_id
@@ -95,6 +96,11 @@ class XL330Bus:
             raise DynamixelStatusError(device_id, status["error"])
         return status["parameters"]
 
+    def alert_status(self, device_id):
+        """Hardware Error Status, readable while the servo reports an alert (0x80)."""
+        packet = build_packet(device_id, INST_READ, le16(ADDR_HARDWARE_ERROR) + le16(1))
+        return parse_status_packet(self.transport.exchange(packet))["parameters"][0]
+
     def ping(self, device_id):
         params = self._request(device_id, INST_PING)
         if len(params) < 3:
@@ -131,6 +137,9 @@ class XL330Bus:
 
     def set_goal_current(self, device_id, ma):
         self.write(device_id, ADDR_GOAL_CURRENT, le16(ma))
+
+    def set_position_p_gain(self, device_id, gain):
+        self.write(device_id, ADDR_POSITION_P_GAIN, le16(gain))
 
     def present_current(self, device_id):
         return from_le(self.read(device_id, ADDR_PRESENT_CURRENT, 2), signed=True)

@@ -7,9 +7,12 @@ class ServoError(Exception):
     pass
 
 
+HW_ERRORS = ((0x01, "voltage"), (0x04, "overheat"), (0x10, "electrical"), (0x20, "overload"))
+
+
 class XL330PairBackend:
     def __init__(self, bus, a_id, b_id, max_rpm=90.0, auto_extended=True,
-                 mode=MODE_CURRENT_POSITION, goal_current_ma=1750):
+                 mode=MODE_CURRENT_POSITION, goal_current_ma=1750, p_gain=0):
         if mode not in MULTI_TURN_MODES:
             raise ValueError("mode must be 4 or 5")
         self.bus = bus
@@ -17,6 +20,7 @@ class XL330PairBackend:
         self.max_rpm = float(max_rpm)
         self.auto_extended = auto_extended
         self.mode = mode
+        self.p_gain = int(p_gain)
         # Mode 5 only: force cap per servo (mA), clamped to each Current Limit.
         self.goal_current = {i: int(goal_current_ma) for i in self.ids}
         self.current_limits = {}
@@ -24,11 +28,30 @@ class XL330PairBackend:
         self.enabled = False
         self.limit_rpm = None
 
+    def _fault(self, device_id, error):
+        """ServoError that names a latched hardware error (cleared by servo power)."""
+        if getattr(error, "error", 0) & 0x80:
+            try:
+                bits = self.bus.alert_status(device_id)
+                names = "+".join(n for bit, n in HW_ERRORS if bits & bit) or hex(bits)
+                return ServoError("ID{} {}: power-cycle servo".format(device_id, names))
+            except Exception:
+                pass
+        return ServoError("ID{} no reply ({})".format(device_id, error))
+
+    def present_one(self, index):
+        """Pulse offset of servo A (0) or B (1) from the origin."""
+        device_id = self.ids[index]
+        try:
+            return self.bus.present_position(device_id) - self.origin[index]
+        except Exception as error:
+            raise self._fault(device_id, error)
+
     def _check(self, device_id):
         try:
             model = self.bus.ping(device_id)
         except Exception as error:
-            raise ServoError("ID{} no reply ({})".format(device_id, error))
+            raise self._fault(device_id, error)
         if model != MODEL_XL330_M077_T:
             raise ServoError("ID{} model {} is not XL330-M077-T".format(device_id, model))
         if self.bus.drive_mode(device_id) & DRIVE_MODE_TIME_BASED:
@@ -54,6 +77,8 @@ class XL330PairBackend:
             self.origin = tuple(present)
         for device_id, position in zip(self.ids, present):
             self._write_current(device_id)
+            if self.p_gain:
+                self.bus.set_position_p_gain(device_id, self.p_gain)
             self.bus.set_profile_acceleration(device_id, 0)
             self.bus.set_profile_velocity(device_id, 1)
             self.bus.set_goal(device_id, position)
@@ -103,7 +128,7 @@ class XL330PairBackend:
             self.origin = tuple(self.bus.present_position(i) for i in self.ids)
 
     def present(self):
-        return tuple(self.bus.present_position(i) - o for i, o in zip(self.ids, self.origin))
+        return self.present_one(0), self.present_one(1)
 
     def disable(self):
         self.enabled = False

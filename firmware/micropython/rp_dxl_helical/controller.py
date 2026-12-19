@@ -8,6 +8,7 @@ the host only sees "ok" once the line has really been accepted.
 
 from clock import ticks_add, ticks_diff, ticks_ms
 from gcode import parse
+from homing import Homing
 from servo_backend import ServoError
 
 INCH = 25.4
@@ -26,6 +27,7 @@ class Controller:
         self.clock_ms = clock_ms
         self.absolute = True
         self.mm = True
+        self.homing = None       # Homing while $H runs
         self.jog_limits = True   # $20=0: jogs ignore the soft limits (RAM, on again at boot)
         self.motion_mode = "G0"
         self.feed = cfg.DEFAULT_FEED_MM_MIN / 60.0
@@ -61,12 +63,20 @@ class Controller:
         self.motion.set_position(x, y)
 
     def disable(self):
+        self.homing = None
         self.motion.stop()
         self.backend.disable()
 
     def stop(self):
         """Realtime 0x85: drop queued motion and lift the pen."""
         self.motion.stop()
+        if self.homing is not None:
+            homing, self.homing = self.homing, None
+            try:
+                homing.cancel()
+            except (ServoError, OSError):
+                self.backend.goal_current = homing.caps
+                self.disable()
         self._pending = None
         self.wait_until = None
         self.pen.up()
@@ -109,6 +119,8 @@ class Controller:
         stripped = line.strip()
         if stripped[:3].upper() == "$J=":
             return self._jog(line, stripped[3:])
+        if stripped.upper() == "$H":
+            return self._home()
         if stripped.replace(" ", "") in ("$20=0", "$20=1"):
             self.jog_limits = stripped[-1] == "1"
             return "[MSG:jog soft limit {}]\nok".format("on" if self.jog_limits else "off")
@@ -208,6 +220,29 @@ class Controller:
         finally:
             self.absolute, self.mm, self.motion_mode, self.feed = saved
 
+    def _home(self):
+        """$H: find the end walls, X then Y; None (retry) until it is done."""
+        if self.homing is None:
+            if getattr(self.backend, "mode", None) != 5:
+                return "error:home needs SERVO_MODE 5"
+            if self.motion.busy():
+                return None
+            self.homing = Homing(self)
+        try:
+            if not self.homing.step():
+                return None
+        except ValueError:
+            self.homing = None
+            raise
+        self.homing = None
+        return "[MSG:homed]\nok"
+
+    def set_origin_here(self):
+        a, b = self.kin.to_pulses(self.motion.x, self.motion.y)
+        self.backend.set_origin(a, b)
+        self.motion.set_position(0.0, 0.0)
+        self.ox = self.oy = 0.0
+
     def _commit(self, command, feed):
         self.motion_mode = command
         self.feed = feed
@@ -288,10 +323,7 @@ class Controller:
         G92/G10 L20 the soft limits move with it. No motion, torque unchanged."""
         if self.motion.busy():
             return None
-        a, b = self.kin.to_pulses(self.motion.x, self.motion.y)
-        self.backend.set_origin(a, b)
-        self.motion.set_position(0.0, 0.0)
-        self.ox = self.oy = 0.0
+        self.set_origin_here()
         return "[MSG:origin set here]\nok"
 
     def _m400(self, words, rest):

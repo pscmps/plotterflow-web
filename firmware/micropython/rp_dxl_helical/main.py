@@ -54,7 +54,8 @@ def build_backend():
         return servo, transport, backend
     transport = PIOHalfDuplexUART(data_pin=cfg.DXL_DATA_PIN, baudrate=cfg.DXL_BAUDRATE, timeout_ms=cfg.DXL_TIMEOUT_MS)
     backend = XL330PairBackend(XL330Bus(transport), cfg.A_ID, cfg.B_ID, cfg.MOTOR_MAX_RPM, cfg.AUTO_SET_EXTENDED_MODE,
-                               getattr(cfg, "SERVO_MODE", 5), getattr(cfg, "GOAL_CURRENT_MA", 1750))
+                               getattr(cfg, "SERVO_MODE", 5), getattr(cfg, "GOAL_CURRENT_MA", 1750),
+                               getattr(cfg, "POSITION_P_GAIN", 0))
     return servo, transport, backend
 
 

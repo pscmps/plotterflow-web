@@ -95,7 +95,10 @@ class App:
         self.lines.append(line)
 
     def stop(self, reason):
+        homing = self.controller.homing is not None and self.job is None
         self.controller.stop()
+        if homing:  # $H has not been answered yet
+            self.write("error:home:cancelled")
         self.lines = []
         if self.job is not None:
             self._end_job(reason)

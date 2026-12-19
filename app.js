@@ -149,7 +149,8 @@ const CONTROLLER_PROFILES = {
       "起動前にペンを描画範囲の原点の角（操作パネルを手前に置いて見た右下、カードの角から2 mm内側）へ手で合わせます。接続後のM17時点が原点で、M18でトルクを切っても原点は保持されます。",
       "A軸=ID1、B軸=ID2（DATA GP2、57,600 bps）、ペンPWMはGP28、ボタンは上GP3・下GP4・決定GP5です。",
       "サーボは電流制限付きの多回転モード（Operating Mode 5）で使い、M17で自動設定します。力の上限は初期1750 mA（XL330のCurrent Limitと同じ、今は追加の制限なし）で、M906 S<mA>（両軸）・M906 A<mA> B<mA>で変更、M906だけで上限と今の電流を表示します。",
-      "Serial画面の「今の位置をゼロ点に」（M428）は、ペンを原点の角（操作パネルを手前に置いて見た右下）に合わせてから押します。可動範囲の基準も一緒に動きます。「ゼロ点へ戻る」はペンを上げてからX0 Y0へ動きます。",
+      "Serial画面の「壁当てで原点出し」（$H）は、ガントリー→キャリッジの順に端の壁へ当てて原点を決めます。食い込まないよう、当てるときは弱く（400 mA）、戻すときは強く（1200 mA）動かします。途中で止めるときはジョグのSTOPを押します。",
+      "手で合わせるときは「今の位置をゼロ点に」（M428）は、ペンを原点の角（操作パネルを手前に置いて見た右下）に合わせてから押します。可動範囲の基準も一緒に動きます。「ゼロ点へ戻る」はペンを上げてからX0 Y0へ動きます。",
       "JOGにも可動範囲の制限が効きます。組付け前の確認では「JOG範囲制限を外す」（$20=0）で外せます。通常のG-codeとSDの描画の制限は外れません。",
       "ペン上はG0 Z1、ペン下はG1 Z0です。サーボの位置は初期化とG-codeの先頭で M281 U1000 D1400 T150（上1000 µs・下1400 µs・待ち150 ms）を送って決めるので、調整するときは設定タブのヘッダーと初期化コマンドの数値を変えます。待ちはファーム側で入るため、PlotterFlowの待ち時間は0です。",
       "速度はG-codeのF（移動3000・描画1500 mm/min）です。モーター回転上限（90 rpm）を超える区間はファームが自動で遅くします。M220 S<%>で全体の速度倍率を変えられます。",
@@ -400,7 +401,7 @@ const MICRO_PYTHON_FIRMWARES = {
     dir: "firmware/micropython/rp_dxl_helical/",
     board: "rp2350_geek",
     files: ["board_config.py", "clock.py", "colors.py", "dynamixel_protocol.py", "pio_halfduplex.py", "xl330.py", "feetech.py",
-      "kinematics.py", "motion.py", "servo_backend.py", "pen.py", "gcode.py", "thumbs.py", "sdstore.py", "sdcard.py",
+      "kinematics.py", "motion.py", "servo_backend.py", "homing.py", "pen.py", "gcode.py", "thumbs.py", "sdstore.py", "sdcard.py",
       "controller.py", "app.py", "lcd.py", "ui.py", "main.py"],
     wiring: "RP2350-GEEK固定配線：DYNAMIXEL DATA GP2（XL330の5 V電源は外部、GND共通、直列220 Ω推奨）、ペンPWM GP28、ボタン GP3/GP4/GP5（GNDへ接続、内部プルアップ）、本体LCDとTFカードはそのまま使用。ピンを変える場合は転送後にboard_config.pyを編集します。"
   }
@@ -1737,6 +1738,7 @@ function bindSerial() {
   $("#keyboardJogToggle").addEventListener("change", event => setKeyboardJogEnabled(event.target.checked));
   document.addEventListener("keydown", handleKeyboardJog);
   $("#jogCancel").addEventListener("click", cancelJog); updateJogPreview();
+  $("#homeAgainstWalls").addEventListener("click", homeAgainstWalls);
   $("#returnToZero").addEventListener("click", () => sendMachineCommands(["G21", "G90", "G0 Z1", `G1 X0 Y0 F${fmt(+state.settings.jogFeed || 1500)}`], "ゼロ点へ戻る指令を送りました"));
   $("#torqueOn").addEventListener("click", () => sendMachineCommands(["M17"], "トルクを入れました"));
   $("#torqueOff").addEventListener("click", () => sendMachineCommands(["M18"], "トルクを切りました（手で回せます）"));
@@ -2422,6 +2424,11 @@ async function sendMachineCommands(commands, successText) {
     return true;
   } catch (error) { toast(`失敗しました: ${error.message}`); return false; }
   finally { state.jogging = false; }
+}
+async function homeAgainstWalls() {
+  if (!confirm("壁当てで原点を出します。\nペンを上げ、ガントリーを操作パネル側の端へ、次にキャリッジを縦ねじ側の端へ、それぞれ弱い力で数回当てます。\n手や物が挟まらないことを確かめてください。始めますか？")) return;
+  if (!await sendMachineCommands(["$H"], "原点出しが終わりました（今の位置が X0 Y0）")) return;
+  state.workPosition = { x: 0, y: 0, z: 1 }; state.position = { x: 0, y: 0 }; updateSerialPositionDisplay();
 }
 async function toggleJogLimit() {
   const off = !state.jogLimitOff;
