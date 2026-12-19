@@ -106,6 +106,8 @@ class Controller:
 
     def _dispatch(self, line):
         stripped = line.strip()
+        if stripped[:3].upper() == "$J=":
+            return self._jog(line, stripped[3:])
         if not stripped or stripped[0] == "$":
             return "ok"
         command, words, rest = parse(stripped)
@@ -169,6 +171,27 @@ class Controller:
             if not self.motion.enqueue(mx, my, speed):
                 return None
         return self._commit(command, feed)
+
+    def _jog(self, line, text):
+        """GRBL jog: $J=G91 G21 X1 F1500. Soft limits apply; the modal state
+        (G90/G91, G20/G21, G0/G1, F) of the running program is left alone."""
+        _, words, _ = parse(text)
+        if "F" not in words or not ("X" in words or "Y" in words or "Z" in words):
+            raise ValueError("bad_jog")
+        upper = text.upper()
+        saved = self.absolute, self.mm, self.motion_mode, self.feed
+        if "G91" in upper:
+            self.absolute = False
+        elif "G90" in upper:
+            self.absolute = True
+        if "G20" in upper:
+            self.mm = False
+        elif "G21" in upper:
+            self.mm = True
+        try:
+            return self._move(line, "G1", words)
+        finally:
+            self.absolute, self.mm, self.motion_mode, self.feed = saved
 
     def _commit(self, command, feed):
         self.motion_mode = command
