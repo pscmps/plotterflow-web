@@ -149,13 +149,16 @@ const CONTROLLER_PROFILES = {
       "起動前にペンを描画範囲の左下（カードの角から2 mm内側）へ手で合わせます。接続後のM17時点が原点で、M18でトルクを切っても原点は保持されます。",
       "A軸=ID1、B軸=ID2（DATA GP2、57,600 bps）、ペンPWMはGP28、ボタンは上GP3・下GP4・決定GP5です。",
       "サーボは電流制限付きの多回転モード（Operating Mode 5）で使い、M17で自動設定します。力の上限は初期1750 mA（XL330のCurrent Limitと同じ、今は追加の制限なし）で、M906 S<mA>（両軸）・M906 A<mA> B<mA>で変更、M906だけで上限と今の電流を表示します。",
+      "Serial画面の「今の位置をゼロ点に」（M428）は、ペンを描画範囲の左下に合わせてから押します。可動範囲の基準も一緒に動きます。「ゼロ点へ戻る」はペンを上げてからX0 Y0へ動きます。",
+      "JOGにも可動範囲の制限が効きます。組付け前の確認では「JOG範囲制限を外す」（$20=0）で外せます。通常のG-codeとSDの描画の制限は外れません。",
       "ペン上はG0 Z1、ペン下はG1 Z0です。上下の待ち時間はファーム側（M281 T<ms>、初期150 ms）で入るので、PlotterFlowの待ち時間は0にしています。",
       "速度はG-codeのF（移動3000・描画1500 mm/min）です。モーター回転上限（90 rpm）を超える区間はファームが自動で遅くします。M220 S<%>で全体の速度倍率を変えられます。",
       "送り先を「SDカードへ保存」にすると本体のTFカードへ保存します（M28/M29）。本体の一覧で選ぶと、何もしていない間に作ったサムネイルで軌跡を確認でき、実行中は描いた線とペン位置が表示されます（決定1秒長押しで中止）。",
       "CardputerZero等のGRBL送信ソフトからの ?・!・~・Ctrl-X にも対応します。USBで描画・転送している間は本体ボタンから開始できません。",
       "Stopは0x85で先読み中の移動を破棄してペンを上げます。切断時はM18でトルクを切ります。"
     ],
-    capabilities: { statusPolling: false, microPython: true, fileUpload: true, sdUpload: true, sdManagement: true },
+    // リロード動作は別の機体向け（Yを45 mm動かす）なので使わない。
+    capabilities: { microPython: true, fileUpload: true, sdUpload: true, sdManagement: true, machineOrigin: true, noReload: true },
     deviceName: "ボード",
     // 名刺 91 x 55 mmの2 mm内側。キャンバスの左下が機械の原点（Y反転はキャンバスの高さ基準）。
     drawingCanvas: { widthMm: 87, heightMm: 51 },
@@ -1612,6 +1615,7 @@ function updateSerialProfileDisplay() {
   updateJogProfileUi();
   renderDevelopmentPanel();
   updatePlanarArmVisibility();
+  updateMachineOriginUi();
   const sdDownload = $("#downloadSdGcode");
   if (sdDownload) sdDownload.hidden = !isSts3215DirectAxes();
   const stsSettings = $("#stsDirectAxesSettings");
@@ -1718,6 +1722,11 @@ function bindSerial() {
   $("#keyboardJogToggle").addEventListener("change", event => setKeyboardJogEnabled(event.target.checked));
   document.addEventListener("keydown", handleKeyboardJog);
   $("#jogCancel").addEventListener("click", cancelJog); updateJogPreview();
+  $("#returnToZero").addEventListener("click", () => sendMachineCommands(["G21", "G90", "G0 Z1", `G1 X0 Y0 F${fmt(+state.settings.jogFeed || 1500)}`], "ゼロ点へ戻る指令を送りました"));
+  $("#torqueOn").addEventListener("click", () => sendMachineCommands(["M17"], "トルクを入れました"));
+  $("#torqueOff").addEventListener("click", () => sendMachineCommands(["M18"], "トルクを切りました（手で回せます）"));
+  $("#jogLimitToggle").addEventListener("click", toggleJogLimit);
+  $("#manualCommand").addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) $("#sendManual").click(); });
   $("#setXyZero").addEventListener("click", setCurrentXyZero); updateSerialPositionDisplay();
   $("#positionTelemetryToggle").addEventListener("change", event => setPositionTelemetryEnabled(event.target.checked));
   $("#armJ1Invert").addEventListener("change", saveArmCalibrationFromUi);
@@ -1808,6 +1817,9 @@ function shouldLogPicoPlanarDebug(text) {
     /^\[MSG:(?:DRV8835|M980|SDUPLOAD|SDMODE|SDFILE)(?:\s|\])/i.test(text);
 }
 async function disconnectSerial() {
+  // 制限を外したまま切ると、次の接続で画面と本体の状態がずれるので戻してから切る。
+  if (state.writer && state.jogLimitOff && !state.sdUploading) { try { await rawWrite("$20=1\n"); await sleep(50); } catch {} }
+  state.jogLimitOff = false; updateMachineOriginUi();
   state.rthetaArmTool = undefined; // 再接続後は装着中ツールを信用せず、送信前に再確認する。
   stopStatusPolling();
   if (state.writer && state.positionTelemetryEnabled) {
@@ -2373,7 +2385,40 @@ function updateSerialPositionDisplay() {
   $("#machineState").textContent=state.controllerState;$("#machineStateDot").classList.toggle("online",!!state.writer);
   $("#positionSource").textContent=actual?"ワーク座標 WPos":position?"送信値からの推定":"ワーク座標";
 }
+// 機械原点を付け替えられるプロファイル（ヘリカル）の操作。G10 L20と違い、可動範囲の基準も動く。
+function hasMachineOrigin() { return activeControllerProfile().capabilities?.machineOrigin === true; }
+function updateMachineOriginUi() {
+  const on = hasMachineOrigin(), button = $("#setXyZero");
+  $("#machineOriginControls").hidden = !on;
+  button.classList.toggle("machine-origin", on);
+  button.lastChild.textContent = on ? " 今の位置をゼロ点に" : " XYを0セット";
+  button.title = on ? "ペンを描画範囲の左下に合わせてから押す（可動範囲の基準も動く）" : "現在位置をワーク座標のX0 Y0に設定";
+  $("#jogLimitToggle").textContent = state.jogLimitOff ? "JOG範囲制限を戻す" : "JOG範囲制限を外す";
+  $("#jogLimitToggle").classList.toggle("danger", !!state.jogLimitOff);
+}
+async function sendMachineCommands(commands, successText) {
+  if (!state.writer) { toast("先にSerial接続してください"); return false; }
+  if (state.sdManagementActive) { toast("SDカード管理を終了してから操作してください"); return false; }
+  if (state.sending || state.jogging) { toast("送信・ジョグ中は操作できません"); return false; }
+  state.jogging = true;
+  try {
+    for (const command of commands) { log(command, "tx"); await sendLineAndWait(command, false); }
+    toast(successText);
+    return true;
+  } catch (error) { toast(`失敗しました: ${error.message}`); return false; }
+  finally { state.jogging = false; }
+}
+async function toggleJogLimit() {
+  const off = !state.jogLimitOff;
+  if (off && !confirm("JOGの範囲制限を外します。機構に付いていると、端にぶつかっても止まりません。外しますか？")) return;
+  if (await sendMachineCommands([off ? "$20=0" : "$20=1"], off ? "JOGの範囲制限を外しました" : "JOGの範囲制限を戻しました")) state.jogLimitOff = off;
+  updateMachineOriginUi();
+}
 async function setCurrentXyZero() {
+  if (hasMachineOrigin()) {
+    if (await sendMachineCommands(["M428"], "今の位置をゼロ点にしました")) { state.workPosition = { x: 0, y: 0, z: state.workPosition?.z || 0 }; state.position = { x: 0, y: 0 }; updateSerialPositionDisplay(); }
+    return;
+  }
   if(!state.writer)return toast("先にSerial接続してください");if(state.sdManagementActive)return toast("SDカード管理を終了してから0点を変更してください");if(state.sending)return toast("G-code送信中は0点を変更できません");
   try{await sendLineAndWait("G10 L20 P0 X0 Y0",false);state.workPosition={x:0,y:0,z:state.workPosition?.z||0};state.position={x:0,y:0};updateSerialPositionDisplay();if(activeControllerProfile().capabilities?.statusPolling!==false)await rawWrite("?",false);toast("現在位置をXY=0に設定しました");}
   catch(error){log(`0点設定エラー: ${error.message}`,"rx");toast("XYの0点設定に失敗しました");}

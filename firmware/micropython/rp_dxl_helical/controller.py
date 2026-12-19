@@ -12,7 +12,7 @@ from servo_backend import ServoError
 
 INCH = 25.4
 FIRMWARE = "PlotterFlow MicroPython XL330 Helical"
-CAPS = "G0,G1,G4,G10,G20,G21,G28,G90,G91,G92,M3,M5,M17,M18,M20,M21,M22,M23,M24,M28,M29,M30,M114,M115,M203,M204,M220,M281,M400,M906,M993,STOP"
+CAPS = "G0,G1,G4,G10,G20,G21,G28,G90,G91,G92,M3,M5,M17,M18,M20,M21,M22,M23,M24,M28,M29,M30,M114,M115,M203,M204,M220,M281,M400,M428,M906,M993,STOP"
 
 
 class Controller:
@@ -26,6 +26,7 @@ class Controller:
         self.clock_ms = clock_ms
         self.absolute = True
         self.mm = True
+        self.jog_limits = True   # $20=0: jogs ignore the soft limits (RAM, on again at boot)
         self.motion_mode = "G0"
         self.feed = cfg.DEFAULT_FEED_MM_MIN / 60.0
         self.rapid = cfg.RAPID_FEED_MM_MIN / 60.0
@@ -108,6 +109,9 @@ class Controller:
         stripped = line.strip()
         if stripped[:3].upper() == "$J=":
             return self._jog(line, stripped[3:])
+        if stripped.replace(" ", "") in ("$20=0", "$20=1"):
+            self.jog_limits = stripped[-1] == "1"
+            return "[MSG:jog soft limit {}]\nok".format("on" if self.jog_limits else "off")
         if not stripped or stripped[0] == "$":
             return "ok"
         command, words, rest = parse(stripped)
@@ -123,7 +127,7 @@ class Controller:
         return handler(words, rest)
 
     # ----- motion ------------------------------------------------------
-    def _plan(self, command, words):
+    def _plan(self, words, jog=False):
         unit = 1.0 if self.mm else INCH
         wx, wy = self.motion.tail_x - self.ox, self.motion.tail_y - self.oy
         tx, ty, tz = wx, wy, self.z
@@ -140,15 +144,26 @@ class Controller:
             feed = words["F"] * unit / 60.0
         mx, my = tx + self.ox, ty + self.oy
         c = self.cfg
-        if not (c.X_MIN_MM <= mx <= c.X_MAX_MM and c.Y_MIN_MM <= my <= c.Y_MAX_MM):
-            raise ValueError("soft_limit")
-        return mx, my, tz, feed, ("X" in words or "Y" in words), ("Z" in words)
+        has_xy = "X" in words or "Y" in words
+        # Pen-only lines never move XY, so they must work wherever the carriage is.
+        if has_xy and not (c.X_MIN_MM <= mx <= c.X_MAX_MM and c.Y_MIN_MM <= my <= c.Y_MAX_MM):
+            # A jog may also go back towards the area from outside, or ignore it ($20=0).
+            if not jog or (self.jog_limits and not (
+                    self._inward(mx, self.motion.tail_x, c.X_MIN_MM, c.X_MAX_MM)
+                    and self._inward(my, self.motion.tail_y, c.Y_MIN_MM, c.Y_MAX_MM))):
+                raise ValueError("soft_limit")
+        return mx, my, tz, feed, has_xy, ("Z" in words)
 
-    def _move(self, line, command, words):
+    @staticmethod
+    def _inward(target, now, low, high):
+        """Inside low..high, or no farther outside than now."""
+        return min(now, low) <= target <= max(now, high)
+
+    def _move(self, line, command, words, jog=False):
         if self._pending and self._pending[0] == line:
             plan = self._pending[1]
         else:
-            plan = self._plan(command, words)
+            plan = self._plan(words, jog)
             self._pending = (line, plan)
         mx, my, tz, feed, has_xy, has_z = plan
         if not self.backend.enabled:
@@ -173,7 +188,7 @@ class Controller:
         return self._commit(command, feed)
 
     def _jog(self, line, text):
-        """GRBL jog: $J=G91 G21 X1 F1500. Soft limits apply; the modal state
+        """GRBL jog: $J=G91 G21 X1 F1500. Soft limits apply unless $20=0; the modal state
         (G90/G91, G20/G21, G0/G1, F) of the running program is left alone."""
         _, words, _ = parse(text)
         if "F" not in words or not ("X" in words or "Y" in words or "Z" in words):
@@ -189,7 +204,7 @@ class Controller:
         elif "G21" in upper:
             self.mm = True
         try:
-            return self._move(line, "G1", words)
+            return self._move(line, "G1", words, True)
         finally:
             self.absolute, self.mm, self.motion_mode, self.feed = saved
 
@@ -267,6 +282,17 @@ class Controller:
         return "ok"
 
     _m84 = _m18
+
+    def _m428(self, words, rest):
+        """Machine origin = here (pen over the lower-left corner). Unlike
+        G92/G10 L20 the soft limits move with it. No motion, torque unchanged."""
+        if self.motion.busy():
+            return None
+        a, b = self.kin.to_pulses(self.motion.x, self.motion.y)
+        self.backend.set_origin(a, b)
+        self.motion.set_position(0.0, 0.0)
+        self.ox = self.oy = 0.0
+        return "[MSG:origin set here]\nok"
 
     def _m400(self, words, rest):
         return None if self.motion.busy() else "ok"

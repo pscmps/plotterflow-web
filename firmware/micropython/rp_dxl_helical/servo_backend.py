@@ -94,6 +94,14 @@ class XL330PairBackend:
             raise ServoError("torque is off")
         self.bus.sync_motion(((self.ids[0], va, self.origin[0] + a), (self.ids[1], vb, self.origin[1] + b)))
 
+    def set_origin(self, a=0, b=0):
+        """Make the current place the origin. Torque on: the commanded offsets
+        (a, b) keep the goals unchanged, so nothing jumps. Torque off: read it."""
+        if self.enabled:
+            self.origin = (self.origin[0] + a, self.origin[1] + b)
+        else:
+            self.origin = tuple(self.bus.present_position(i) for i in self.ids)
+
     def present(self):
         return tuple(self.bus.present_position(i) - o for i, o in zip(self.ids, self.origin))
 
@@ -167,6 +175,14 @@ class STS3215PairBackend:
         if not (-self.limit <= ga <= self.limit and -self.limit <= gb <= self.limit):
             raise ServoError("goal outside +-{} pulses (multi-turn range)".format(self.limit))
         self.bus.sync_goal(((self.ids[0], va, ga), (self.ids[1], vb, gb)))
+
+    def set_origin(self, a=0, b=0):
+        """Make the current place the origin. Torque on: the commanded offsets
+        (a, b) keep the goals unchanged, so nothing jumps. Torque off: read it."""
+        if self.enabled:
+            self.origin = (self.origin[0] + a, self.origin[1] + b)
+        else:
+            self.origin = tuple(self.bus.present_position(i) for i in self.ids)
 
     def present(self):
         return tuple(self.bus.present_position(i) - o for i, o in zip(self.ids, self.origin))
