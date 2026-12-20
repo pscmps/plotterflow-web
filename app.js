@@ -154,13 +154,14 @@ const CONTROLLER_PROFILES = {
       "手で合わせるときは「今の位置をゼロ点に」（M428）を使います。ペンを原点の角（操作パネルを手前に置いて見た右下）に合わせてから押します。可動範囲の基準も一緒に動きます。「ゼロ点へ戻る」はペンを上げてからX0 Y0へ動きます。",
       "JOGにも可動範囲の制限が効きます。組付け前の確認では「JOG範囲制限を外す」（$20=0）で外せます。通常のG-codeとSDの描画の制限は外れません。",
       "ペン上はG0 Z1、ペン下はG1 Z0です。サーボの位置は初期化とG-codeの先頭で M281 U1000 D1400 T150（上1000 µs・下1400 µs・待ち150 ms）を送って決めるので、調整するときは設定タブのヘッダーと初期化コマンドの数値を変えます。上げるときは60 µsだけ行き過ぎてから戻し、止まったときの高音を抑えます（M281 B<µs>で変更、B0で無効）。待ちはファーム側で入るため、PlotterFlowの待ち時間は0です。",
+      "「高速化: ペンを上げながら移動」にチェックしてG-codeを生成すると、ヘッダーの後に M281 C70 を入れます。上げ始めて70 msで次の線へ動き始め、1本あたり約80 ms短くなります（実機未調整。対応ファームへの更新が必要で、古いファームでは無視されます）。チェックなしのG-codeはヘッダーの M281 T で元の待ちに戻ります。",
       "速度はG-codeのF（移動3000・描画1500 mm/min）です。モーター回転上限（90 rpm）を超える区間はファームが自動で遅くします。M220 S<%>で全体の速度倍率を変えられます。",
       "送り先を「SDカードへ保存」にすると本体のTFカードへ保存します（M28/M29）。本体の一覧で選ぶと、何もしていない間に作ったサムネイルで軌跡を確認でき、実行中は描いた線とペン位置が表示されます（決定1秒長押しで中止）。",
       "CardputerZero等のGRBL送信ソフトからの ?・!・~・Ctrl-X にも対応します。USBで描画・転送している間は本体ボタンから開始できません。",
       "Stopは0x85で先読み中の移動を破棄してペンを上げます。切断時はM18でトルクを切ります。"
     ],
     // リロード動作は別の機体向け（Yを45 mm動かす）なので使わない。
-    capabilities: { microPython: true, fileUpload: true, sdUpload: true, sdManagement: true, machineOrigin: true, noReload: true },
+    capabilities: { microPython: true, fileUpload: true, sdUpload: true, sdManagement: true, machineOrigin: true, noReload: true, penOverlap: "M281 C70" },
     deviceName: "ボード",
     // 名刺 91 x 55 mmの2 mm内側。キャンバスの左下が機械の原点（Y反転はキャンバスの高さ基準）。
     drawingCanvas: { widthMm: 87, heightMm: 51 },
@@ -421,7 +422,7 @@ const DEFAULTS = {
   baseDelay: 0.1, delayPer100: 0.1, maxDelay: 1,
   travelFeed: 500, drawFeed: 500, sampleInterval: 0.5,
   scale: 1, offsetX: 0, offsetY: 0, yFlip: true,
-  optimization: "overlap_up", downLeadDistance: 5, requiredPenDownTime: 0.1, toolChangeByColor: false, rthetaArmConfig: "", rthetaArmStartTool: 0, rthetaPens: [],
+  optimization: "overlap_up", downLeadDistance: 5, requiredPenDownTime: 0.1, toolChangeByColor: false, penOverlap: false, rthetaArmConfig: "", rthetaArmStartTool: 0, rthetaPens: [],
   baudrate: 115200, jogStep: 1, jogFeed: 1000, jogAutoDisable: false, header: "G21\nG90", footer: "",
   okTimeoutMs: 15000, stopStrategy: "hold-pen-up", initializeCommand: "", disconnectCommand: "",
   stsAxisXId: 2, stsAxisYId: 3, stsAxisZId: 1,
@@ -443,7 +444,7 @@ const state = {
   library: loadJSON("plotterflow.library", []), jobSets: loadJSON("plotterflow.jobSets", []), currentId: null, currentJobSetId: null, port: null, reader: null, writer: null,
   serialLogLimit: 200, lastSentLine: "", lastReceivedLine: "", lastOkAt: 0, lastSendAt: 0,
   serialUiTimer: null, pendingSerialProgress: null, pendingPositionDisplay: false, pendingJobProgress: null,
-  readBuffer: "", okWaiters: [], sending: false, sdUploading: false, sdManagementActive: false, sdFiles: [], sdListReceiving: false, jogging: false, keyboardJogEnabled: false, paused: false, stopped: false, jobStopped: false,
+  readBuffer: "", okWaiters: [], sending: false, sdUploading: false, sdManagementActive: false, sdFiles: [], sdListReceiving: false, jogging: false, keyboardJogEnabled: false, penDown: false, penCommandAt: 0, paused: false, stopped: false, jobStopped: false,
   previewMode: "svg", previewNormalizeY: false, position: null, machinePosition: null, workPosition: null, workOffset: null, controllerState: "未接続", statusPollTimer: null,
   positionTelemetryEnabled: false,
   positionSensors: { presentMask: 0, magnetMask: 0, joints: [{ raw: 0, degrees: 180 }, { raw: 0, degrees: 180 }] },
@@ -846,6 +847,9 @@ function bindSvg() {
   $("#loadSvgText").addEventListener("click", () => loadSvg($("#svgText").value));
   $("#generateGcode").addEventListener("click", () => generateGcode());
   $("#generateAndSendSvg").addEventListener("click", generateAndSendSvg);
+  for (const label of document.querySelectorAll(".pen-overlap-option")) label.firstElementChild.addEventListener("change", event => {
+    state.settings.penOverlap = event.target.checked; saveJSON("plotterflow.settings", state.settings); renderPenOverlapOption();
+  });
   $("#svgOrientationFlip").addEventListener("change", event => { state.settings.yFlip=event.target.checked;$("#settingsForm").elements.yFlip.checked=event.target.checked;saveJSON("plotterflow.settings",state.settings); });
   $("#showSvgPreview").addEventListener("click", () => setPreviewMode("svg"));
   $("#showGcodePreview").addEventListener("click", () => setPreviewMode("gcode"));
@@ -913,6 +917,12 @@ function cssColorToHex(value) {
 function svgElementColor(el) {
   const style = getComputedStyle(el);
   return cssColorToHex(style.stroke) || cssColorToHex(style.fill) || DEFAULT_TOOL_COLOR;
+}
+function penOverlapCommand() { return activeControllerProfile().capabilities?.penOverlap || ""; }
+function renderPenOverlapOption() {
+  for (const label of document.querySelectorAll(".pen-overlap-option")) {
+    label.hidden = !penOverlapCommand(); label.firstElementChild.checked = !!state.settings.penOverlap;
+  }
 }
 function toolChangeByColorEnabled() { return !!(state.developmentMode && state.settings.toolChangeByColor); }
 function groupPathsByToolColor(paths) {
@@ -988,6 +998,8 @@ async function generateAndSendSvg() {
 function buildGcodeFromPaths(paths, outputName = "", previewOptions = {}) {
   const s = state.settings, lines = [], moves = [];
   lines.push(...String(s.header).split(/\r?\n/).filter(Boolean));
+  // ヘッダーのM281 Tで解除されるので、その後に送る。
+  if (s.penOverlap && penOverlapCommand()) lines.push(penOverlapCommand());
   let previous = { x: 0, y: 0 };
   let isFirstDrawablePath = true;
   // 開発中: 色ごとにまとめ、色が変わる所へ T<n> M6 を出力する。通常のGRBL/FluidNCは未対応。
@@ -1157,7 +1169,7 @@ function bindSettings() {
   $("#controllerProfile").addEventListener("change", event => applyControllerProfile(event.target.value));
   $("#resetSettings").addEventListener("click", () => { if (confirm("設定を初期値へ戻しますか？")) { state.settings = { ...DEFAULTS }; populateSettings(); saveJSON("plotterflow.settings", state.settings); } });
 }
-function populateSettings() { const f = $("#settingsForm"); renderDevelopmentMode(); for (const [k,v] of Object.entries(state.settings)) if (f.elements[k]) f.elements[k].type === "checkbox" ? f.elements[k].checked = !!v : f.elements[k].value = v; $("#svgOrientationFlip").checked=state.settings.yFlip; $("#serialBaud").value = state.settings.baudrate; populateJogSettings(); renderControllerProfile(); updateSerialProfileDisplay();  renderDevelopmentPanel(); }
+function populateSettings() { const f = $("#settingsForm"); renderDevelopmentMode(); for (const [k,v] of Object.entries(state.settings)) if (f.elements[k]) f.elements[k].type === "checkbox" ? f.elements[k].checked = !!v : f.elements[k].value = v; $("#svgOrientationFlip").checked=state.settings.yFlip; $("#serialBaud").value = state.settings.baudrate; populateJogSettings(); renderControllerProfile(); renderPenOverlapOption(); updateSerialProfileDisplay();  renderDevelopmentPanel(); }
 function readSettings() { const f = $("#settingsForm"); for (const k of Object.keys(DEFAULTS)) if (f.elements[k]) state.settings[k] = f.elements[k].type === "checkbox" ? f.elements[k].checked : f.elements[k].type === "number" ? +f.elements[k].value : f.elements[k].value; }
 function developmentModeBusy() {
   return !!(state.port || state.sending || state.jogging || state.sdUploading || state.sdManagementActive);
@@ -1750,6 +1762,11 @@ function bindSerial() {
   )));
   $("#keyboardJogToggle").addEventListener("change", event => setKeyboardJogEnabled(event.target.checked));
   document.addEventListener("keydown", handleKeyboardJog);
+  $("#penToggle").addEventListener("click", togglePen);
+  $("#jogStep").addEventListener("change", event => { if (state.keyboardJogEnabled) event.target.blur(); });
+  $("#jogFullToggle").addEventListener("click", () => setJogFull(!$("#jogSection").classList.contains("jog-full")));
+  document.addEventListener("keydown", event => { if (event.key === "Escape" && !document.querySelector("dialog[open]") && $("#jogSection").classList.contains("jog-full")) setJogFull(false); });
+  window.addEventListener("resize", layoutJogFull);
   $("#jogCancel").addEventListener("click", cancelJog); updateJogPreview();
   $("#homeAgainstWalls").addEventListener("click", homeAgainstWalls);
   $("#returnToZero").addEventListener("click", () => sendMachineCommands(["G21", "G90", "G0 Z1", `G1 X0 Y0 F${fmt(+state.settings.jogFeed || 1500)}`], "ゼロ点へ戻る指令を送りました"));
@@ -1875,9 +1892,9 @@ async function disconnectSerial() {
   }
   state.stopped = true; clearOkWaiters("切断");
   try { await state.reader?.cancel(); } catch {} try { state.writer?.releaseLock(); state.writer = null; await state.port?.close(); } catch (e) { log(`切断エラー: ${e.message}`, "rx"); }
-  state.port = null; state.sdUploading=false; state.sdManagementActive=false; state.sdFiles=[]; state.sdListReceiving=false; $("#m5OperationMode").value="normal"; updateSerialDestinationUi(); state.controllerState="未接続"; state.machinePosition=null; state.workPosition=null; state.workOffset=null; disablePositionTelemetry(false); updateSerialPositionDisplay(); $("#connectionBadge").textContent = "Serial: 未接続"; $("#connectionBadge").classList.remove("connected"); log("切断しました", "rx");
+  state.port = null; state.sdUploading=false; state.sdManagementActive=false; state.sdFiles=[]; state.sdListReceiving=false; $("#m5OperationMode").value="normal"; updateSerialDestinationUi(); state.controllerState="未接続"; state.machinePosition=null; state.workPosition=null; state.workOffset=null; setPenDown(false); disablePositionTelemetry(false); updateSerialPositionDisplay(); $("#connectionBadge").textContent = "Serial: 未接続"; $("#connectionBadge").classList.remove("connected"); log("切断しました", "rx");
 }
-async function rawWrite(text, shouldLog = true) { if (!state.writer) throw new Error("Serial未接続です"); await state.writer.write(new TextEncoder().encode(text)); if (shouldLog) log(text.replace(/[\r\n]+$/, "") || "Ctrl-X", "tx"); }
+async function rawWrite(text, shouldLog = true) { if (!state.writer) throw new Error("Serial未接続です"); await state.writer.write(new TextEncoder().encode(text)); notePenCommand(text); if (shouldLog) log(text.replace(/[\r\n]+$/, "") || "Ctrl-X", "tx"); }
 async function sendRealtime(text) {
   if (state.sdUploading && text !== "\x18" && text !== "\x85") {
     return toast("SD転送中は停止以外の手動コマンドを送信できません");
@@ -2156,14 +2173,14 @@ function updateSts3215JogProfileUi() {
   $("#serialSourceLabel").hidden = false;
   $("#serialTransferControls").hidden = false;
   $("#serialSource").disabled = false;
-  ["penUpButton", "penDownButton", "reloadButton"].forEach(id => { $(`#${id}`).disabled = false; });
+  ["penUpButton", "penDownButton", "penToggle", "reloadButton"].forEach(id => { $(`#${id}`).disabled = false; });
   ["pauseSend", "resumeSend"].forEach(id => { $(`#${id}`).disabled = false; });
   ['[data-command="$$"]', '[data-command="$X"]'].forEach(selector => { $(selector).disabled = true; });
   $('[data-command="?"]').disabled = true;
   $("#stsZJogControls").hidden = false;
   setZJogButtons(5, "°");
   $(".keyboard-jog-toggle").title = `矢印キーでXY、W/SキーでID ${state.settings.stsAxisZId}(Z)を選択角度だけ安全JOG`;
-  $("#keyboardJogLabel").textContent = "矢印＋W/S";
+  $("#keyboardJogLabel").textContent = "矢印＋W/S＋スペース";
   feed.min = "3400"; feed.max = "3400"; feed.value = "3400"; feed.disabled = true;
   $$('[data-jog-axis="Y"]').forEach(button => { button.disabled = false; });
   const labels = [
@@ -2200,10 +2217,10 @@ function updateJogProfileUi() {
   $("#serialSourceLabel").hidden = testMode;
   $("#serialTransferControls").hidden = testMode;
   $("#serialSource").disabled = testMode;
-  ["penUpButton", "penDownButton", "reloadButton", "pauseSend", "resumeSend"].forEach(id => { $(`#${id}`).disabled = testMode; });
+  ["penUpButton", "penDownButton", "penToggle", "reloadButton", "pauseSend", "resumeSend"].forEach(id => { $(`#${id}`).disabled = testMode; });
   ['[data-command="$$"]', '[data-command="$X"]'].forEach(selector => { $(selector).disabled = testMode; });
-  $(".keyboard-jog-toggle").title = testMode ? "PCの左右キーでID 1を正転・逆転" : "PCの矢印キーでXYジョグ";
-  $("#keyboardJogLabel").textContent = "矢印キー";
+  $(".keyboard-jog-toggle").title = testMode ? "PCの左右キーでID 1を正転・逆転" : "PCの矢印キーでXYジョグ、スペースキーでペンの上げ下げ";
+  $("#keyboardJogLabel").textContent = testMode ? "矢印キー" : "矢印キー＋スペース";
   feed.min = "1"; feed.max = testMode ? "100" : "50000";
   $$('[data-jog-axis="Y"]').forEach(button => { button.disabled = testMode; });
   const left = $('[data-jog-axis="X"][data-jog-sign="1"] small');
@@ -2263,7 +2280,7 @@ function setKeyboardJogEnabled(enabled) {
   const toggle = $("#keyboardJogToggle");
   toggle.checked = state.keyboardJogEnabled;
   $("#keyboardJogState").textContent = state.keyboardJogEnabled ? "ON" : "OFF";
-  toast(`${isSts3215TestJog() ? "矢印＋W/S" : "矢印キー"}ジョグ: ${state.keyboardJogEnabled ? "ON" : "OFF"}`);
+  toast(`キーボード操作（${isSts3215TestJog() ? "矢印＋W/S" : "矢印キー"}でジョグ${isXl330TestJog() ? "" : "、スペースでペン上下"}）: ${state.keyboardJogEnabled ? "ON" : "OFF"}`);
 }
 function isKeyboardJogEditingTarget(target) {
   if (!(target instanceof Element)) return false;
@@ -2283,13 +2300,65 @@ function handleKeyboardJog(event) {
     ? ({ w: { axis: "Z", sign: 1 }, s: { axis: "Z", sign: -1 } }[event.key.toLowerCase()])
     : null;
   const direction = KEYBOARD_JOG_DIRECTIONS[event.key] || stsZDirection;
-  if (!state.keyboardJogEnabled || !direction || event.repeat || event.defaultPrevented) return;
+  const penKey = event.key === " ";
+  if (!state.keyboardJogEnabled || !(direction || penKey) || event.repeat || event.defaultPrevented) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (!$("#tab-serial").classList.contains("active") || document.querySelector("dialog[open]")) return;
   if (isKeyboardJogEditingTarget(event.target)) return;
   event.preventDefault();
+  if (penKey) return void togglePen();
   flashKeyboardJogButton(direction.axis, direction.sign);
   void sendJog(direction.axis, direction.sign);
+}
+// ペンの今の上下。送ったペン指令で切り替え、Zを返す本体では止まっているときの報告値に合わせる。
+function setPenDown(down) {
+  state.penDown = !!down;
+  const button = $("#penToggle");
+  button.classList.toggle("pen-down", state.penDown);
+  button.setAttribute("aria-pressed", String(state.penDown));
+  $("#penToggleState").textContent = state.penDown ? "下" : "上";
+}
+function notePenCommand(text) {
+  const line = text.trim(), s = state.settings;
+  const up = line === String(s.penUpCommand).trim(), down = line === String(s.penDownCommand).trim();
+  if (!line || up === down) return;
+  state.penCommandAt = Date.now(); setPenDown(down);
+}
+function syncPenFromStatus() {
+  const height = command => { const match = /Z\s*(-?\d*\.?\d+)/i.exec(String(command)); return match ? +match[1] : NaN; };
+  const up = height(state.settings.penUpCommand), down = height(state.settings.penDownCommand), z = state.workPosition?.z;
+  if (!(up > down) || z === undefined || !/^Idle/i.test(state.controllerState) || Date.now() - state.penCommandAt < 600) return;
+  const isDown = z <= (up + down) / 2;
+  if (isDown !== state.penDown) setPenDown(isDown);
+}
+async function togglePen() {
+  if (isXl330TestJog()) return;
+  if (!state.writer) return toast("先にSerial接続してください");
+  if (state.sdManagementActive) return toast("SDカード管理を終了してからペンを動かしてください");
+  if (state.sending) return toast("G-code送信中はペンを切り替えられません");
+  if (state.jogging) return;
+  const wasDown = state.penDown, command = String(wasDown ? state.settings.penUpCommand : state.settings.penDownCommand).trim();
+  if (!command) return toast("ペンの上下コマンドが未設定です");
+  state.jogging = true;
+  try { await sendLineAndWait(command, false); log(command, "tx"); }
+  catch (error) { setPenDown(wasDown); log(`ペン切り替えエラー: ${error.message}`, "rx"); toast("ペンを切り替えられませんでした"); }
+  finally { state.jogging = false; }
+}
+// 展示用: JOGだけをブラウザのタブいっぱいに出す。
+function layoutJogFull() {
+  const section = $("#jogSection"), controller = section.querySelector(".jog-controller");
+  controller.style.zoom = "";
+  if (!section.classList.contains("jog-full")) return;
+  const style = getComputedStyle(section), used = controller.getBoundingClientRect().top - section.getBoundingClientRect().top + section.scrollTop;
+  const height = section.clientHeight - used - parseFloat(style.paddingBottom);
+  const width = section.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  controller.style.zoom = Math.max(1, Math.min(4, height / controller.scrollHeight, width / 400)).toFixed(2);
+}
+function setJogFull(on) {
+  $("#jogSection").classList.toggle("jog-full", on);
+  $("#jogFullToggle").textContent = on ? "元に戻す（Esc）" : "全画面";
+  $("#jogFullToggle").setAttribute("aria-pressed", String(on));
+  layoutJogFull();
 }
 async function sendJog(axis, sign, degreesOverride = null) {
   if (!state.writer) return toast("先にSerial接続してください");
@@ -2354,6 +2423,7 @@ function parseControllerStatus(line) {
   }
   if(!hasWorkPosition&&state.machinePosition&&state.workOffset)state.workPosition={x:state.machinePosition.x-state.workOffset.x,y:state.machinePosition.y-state.workOffset.y,z:state.machinePosition.z-state.workOffset.z};
   if(state.workPosition){state.position={x:state.workPosition.x,y:state.workPosition.y};}
+  syncPenFromStatus();
   scheduleSerialUiFlush();
 }
 function parsePositionSensorStatus(value) {

@@ -9,8 +9,8 @@
   <link rel="stylesheet" href="styles.css?v=20260715-1">
   <link rel="stylesheet" href="profile.css?v=20260927-4">
   <link rel="stylesheet" href="drawing.css?v=20261116-2">
-  <link rel="stylesheet" href="serial.css?v=20261219-2">
-  <link rel="stylesheet" href="conversion.css">
+  <link rel="stylesheet" href="serial.css?v=20261220-1">
+  <link rel="stylesheet" href="conversion.css?v=20261220-1">
   <link rel="stylesheet" href="job-ui.css">
   <link rel="stylesheet" href="simulation.css">
   <link rel="stylesheet" href="simulation-load.css?v=20260711-2">
@@ -106,6 +106,7 @@
 
         <article class="card drawing-canvas-card">
           <div class="card-title"><h2>キャンバス</h2><div class="drawing-canvas-actions"><button id="drawingGenerateGcode" class="primary">G-code生成</button><button id="drawingProperties" class="secondary" hidden>プロパティ</button><span id="drawingObjectCount" class="muted">0オブジェクト</span></div></div>
+          <label class="orientation-fix pen-overlap-option" hidden><input type="checkbox"><span><strong>高速化: ペンを上げながら移動</strong><small>上がりきる前に次の線へ動き始めます。線の端にヒゲが出るときは外してください</small></span></label>
           <div id="drawingCanvasWrap" class="drawing-canvas-wrap">
             <svg id="drawingCanvas" viewBox="0 0 30 30" aria-label="お絵描きキャンバス"></svg>
           </div>
@@ -163,6 +164,7 @@
           </label>
           <label>SVGテキスト（任意）<textarea id="svgText" rows="9" placeholder="&lt;svg ...&gt;"></textarea></label>
           <label class="orientation-fix"><input id="svgOrientationFlip" type="checkbox" checked><span><strong>180°回転＋左右反転</strong><small>描画方向を実機向けに補正（合成結果はY反転）</small></span></label>
+          <label class="orientation-fix pen-overlap-option" hidden><input type="checkbox"><span><strong>高速化: ペンを上げながら移動</strong><small>上がりきる前に次の線へ動き始めます。線の端にヒゲが出るときは外してください</small></span></label>
           <div class="actions"><button id="loadSvgText" class="secondary">テキストを読み込む</button></div>
           <p id="svgStatus" class="status">SVGを読み込んでください。</p>
         </article>
@@ -234,16 +236,17 @@
               <div id="sdFileList" class="sd-file-list" aria-live="polite"></div>
             </section>
           </section>
-          <section class="jog-section" aria-labelledby="jogTitle">
+          <section id="jogSection" class="jog-section" aria-labelledby="jogTitle">
             <div class="jog-heading">
               <div><h3 id="jogTitle">XYジョグ</h3><p id="jogHint">1タップで選択距離だけ移動</p></div>
               <div class="jog-heading-actions">
                 <span id="jogUnitLabel" class="jog-unit">mm</span>
-                <label class="keyboard-jog-toggle" title="PCの矢印キーでXYジョグ">
+                <label class="keyboard-jog-toggle" title="PCの矢印キーでXYジョグ、スペースキーでペンの上げ下げ">
                   <input id="keyboardJogToggle" type="checkbox">
                   <span class="keyboard-jog-switch" aria-hidden="true"></span>
-                  <span id="keyboardJogLabel">矢印キー</span><strong id="keyboardJogState">OFF</strong>
+                  <span id="keyboardJogLabel">矢印キー＋スペース</span><strong id="keyboardJogState">OFF</strong>
                 </label>
+                <button id="jogFullToggle" class="secondary" aria-pressed="false" title="JOGをブラウザのタブいっぱいに表示">全画面</button>
               </div>
             </div>
             <div id="jogCoordinates" class="coordinate-readout" aria-live="polite">
@@ -269,6 +272,7 @@
                 <button class="jog-button jog-down" data-jog-axis="Y" data-jog-sign="1" aria-label="Y下方向"><span>↓</span><small>Y↓</small></button>
               </div>
               <div class="jog-options">
+                <button id="penToggle" class="pen-toggle" aria-pressed="false" title="押すたびにペンを上げ下げ（キーボード操作ONならスペースキー）">ペン: <strong id="penToggleState">上</strong></button>
                 <div id="stsZJogControls" class="sts-z-jog-controls" hidden><button id="zJogMinus" data-jog-axis="Z" data-jog-sign="-1" data-jog-degrees="5">Z −5°</button><button id="zJogPlus" data-jog-axis="Z" data-jog-sign="1" data-jog-degrees="5">Z +5°</button></div>
                 <label><span id="jogStepLabel">移動量</span><select id="jogStep"><option value="0.15625">0.15625 mm</option><option value="0.625">0.625 mm</option><option value="0.1">0.1 mm</option><option value="1" selected>1 mm</option><option value="2.5">2.5 mm</option><option value="10">10 mm</option><option value="40">40 mm</option><option value="50">50 mm</option></select></label>
                 <label><span id="jogFeedLabel">速度</span><input id="jogFeed" type="number" min="1" max="50000" step="1" value="1000"><span id="jogFeedUnit">mm/min</span></label>
@@ -590,7 +594,7 @@
   <script src="rtheta-arm.js?v=20261117-1"></script>
   <script src="work-area.js?v=20261217-1"></script>
   <script src="rtheta-teach.js?v=20261130-3"></script>
-  <script src="app.js?v=20261219-6"></script>
+  <script src="app.js?v=20261220-1"></script>
   <script src="vendor/opentypejs/opentype.min.js"></script>
   <script src="drawing.js?v=20261219-1"></script>
   <script>

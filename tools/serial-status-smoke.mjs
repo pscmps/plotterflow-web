@@ -100,6 +100,22 @@ const keyboardJog=await evaluate(`new Promise(resolve => {
     resolve({handled,writes:window.__serialWrites,afterJog,afterIgnored,enabled,disabled:{checked:toggle.checked,label:document.querySelector('#keyboardJogState').textContent,state:window.state.keyboardJogEnabled},directions:KEYBOARD_JOG_DIRECTIONS});
   },100);
 })`);
+const penKey=await evaluate(`new Promise(async resolve => {
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)),press=(options={})=>document.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true,...options}));
+  switchTab('serial');
+  window.__serialWrites=[];
+  window.state.writer={write:async bytes=>{window.__serialWrites.push(new TextDecoder().decode(bytes));setTimeout(()=>handleSerialLine('ok'),5);}};
+  setPenDown(false);setKeyboardJogEnabled(false);press();await wait(30);
+  const whenOff=window.__serialWrites.length;
+  setKeyboardJogEnabled(true);press();await wait(30);press();await wait(30);press({repeat:true});
+  window.state.sending=true;press();window.state.sending=false;await wait(30);
+  const writes=[...window.__serialWrites],expected=[window.state.settings.penDownCommand+'\\n',window.state.settings.penUpCommand+'\\n'];
+  setKeyboardJogEnabled(false);
+  document.querySelector('#jogFullToggle').click();const full=document.querySelector('#jogSection').getBoundingClientRect().width===document.documentElement.clientWidth;
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  resolve({whenOff,writes,expected,full,closed:!document.querySelector('.jog-full')});
+})`);
+if(penKey.whenOff!==0||JSON.stringify(penKey.writes)!==JSON.stringify(penKey.expected)||!penKey.full||!penKey.closed)throw new Error(`pen key / full JOG mismatch: ${JSON.stringify(penKey)}`);
 const sdUpload=await evaluate(`(async () => {
   applyControllerProfile('m5stack-drv8835-planar');
   window.state.settings.serialDestination='sd';

@@ -45,6 +45,10 @@ class Controller:
         self.ox = self.oy = 0.0
         self.z = 1.0
         self.wait_until = None
+        self.clear_ms = None     # M281 C: XY may start this long after a lift; None = full pen delay
+        self.ahead_ms = 0        # M281 A: start lowering this long before a travel move ends
+        self._lift_at = None     # when the last lift started
+        self._lower_at = None    # when an early lowering started, until its line is done
         self.sd_mode = False
         self.job_starter = None  # set by the app: callable(name or None) -> reply
         self._pending = None     # (line, plan) cached while a line is retried
@@ -126,8 +130,9 @@ class Controller:
                 self.backend.goal_current = homing.caps
                 self.disable()
         self._pending = None
-        self.wait_until = None
+        self.wait_until = self._lower_at = None
         self.pen.up()
+        self._lift_at = self.now()
         self.z = 1.0
 
     def cancel_upload(self):
@@ -239,12 +244,26 @@ class Controller:
             raise ValueError("servo lost power: run $H first")
         if has_z:
             want_down = tz <= self.z_threshold
+            if want_down and self._lower_at is not None:  # already on its way down
+                if self.motion.busy():
+                    return None
+                self.wait_until = ticks_add(self._lower_at, self.pen.delay_ms)
+                self._lower_at = None
+                self.z = tz
+                return self._commit(command, feed)
             if want_down != self.pen.is_down:
                 if self.motion.busy():
+                    if want_down and not has_xy and self._near_end():
+                        self.pen.down()
+                        self._lower_at = self.now()
                     return None
                 (self.pen.down if want_down else self.pen.up)()
                 self.z = tz
-                self._wait(self.pen.delay_ms)
+                if want_down:
+                    self._wait(self.pen.delay_ms)
+                else:
+                    self._lift_at = self.now()
+                    self._wait(self.pen.delay_ms if self.clear_ms is None else self.clear_ms)
                 return None if has_xy else self._commit(command, feed)
             self.z = tz
         if has_xy:
@@ -253,6 +272,16 @@ class Controller:
             if not self.motion.enqueue(mx, my, speed):
                 return None
         return self._commit(command, feed)
+
+    def _near_end(self):
+        """True when the pen may start down: the lift is complete and the queued travel
+        (only travel is queued while the pen is up) ends within ahead_ms."""
+        if not self.ahead_ms or self._lift_at is None or self.motion.hold:
+            return False
+        if ticks_diff(self.now(), self._lift_at) < self.pen.delay_ms:
+            return False
+        # braking from v to 0 over the rest takes 2 * rest / v; cruising first takes less
+        return 2000.0 * self.motion.remaining() <= self.motion.v * self.ahead_ms
 
     def _jog(self, line, text):
         """GRBL jog: $J=G91 G21 X1 F1500. Soft limits apply unless $20=0; the modal state
@@ -414,6 +443,11 @@ class Controller:
             p.down_us = int(words["D"])
         if "T" in words:
             p.delay_ms = int(words["T"])
+            self.clear_ms, self.ahead_ms = None, 0  # T alone: wait for the pen, nothing overlaps
+        if "C" in words:
+            self.clear_ms = max(0, min(p.delay_ms, int(words["C"])))
+        if "A" in words:
+            self.ahead_ms = max(0, min(p.delay_ms, int(words["A"])))
         if "B" in words:
             p.back_us = max(0, min(300, int(words["B"])))
         if "Z" in words:

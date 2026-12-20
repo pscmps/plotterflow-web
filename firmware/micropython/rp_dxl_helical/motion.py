@@ -67,6 +67,10 @@ class Motion:
     def busy(self):
         return bool(self.queue)
 
+    def remaining(self):
+        """Path length still to go, mm."""
+        return sum(seg.length for seg in self.queue) - self.s
+
     def full(self):
         return len(self.queue) >= self.queue_size
 
