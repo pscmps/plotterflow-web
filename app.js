@@ -2196,6 +2196,7 @@ function updateSts3215JogProfileUi() {
   });
 }
 function updateJogProfileUi() {
+  updateJobReloadUi();
   if (isSts3215TestJog()) return updateSts3215JogProfileUi();
   const testMode = isXl330TestJog(), stepSelect = $("#jogStep"), feed = $("#jogFeed");
   feed.disabled = false;
@@ -2754,13 +2755,21 @@ function toggleJobOptions(row){
   extra.toggleAttribute("hidden",!expanded); row.classList.toggle("expanded",expanded); button.textContent=expanded?"−":"+"; button.setAttribute("aria-expanded",String(expanded));
 }
 function getJobs() { return $$(".job-row").map(r=>({id:r.dataset.id,gcodeId:$(".job-gcode",r).value,count:+$(".job-count",r).value||1,beforeDelay:+$(".job-before-delay",r).value||0,afterDelay:+$(".job-after-delay",r).value||0,beforeCommand:$(".job-before-command",r).value,afterCommand:$(".job-after-command",r).value})); }
+// リロード動作（用紙送り）を使わない機種では、ジョブからも送らない。
+// 既定のリロードG-codeは別の機体用で、可動範囲を越えて soft_limit になる。
+function reloadAvailable(){return activeControllerProfile().capabilities?.noReload!==true;}
+function updateJobReloadUi(){
+  const ok=reloadAvailable();
+  $("#autoReloadBetweenJobs").disabled=!ok; $("#jobReloadNote").hidden=ok;
+  renderAutoReloadMarkers();
+}
 function autoReloadBetweenJobs(){return !!$("#autoReloadBetweenJobs")?.checked;}
 function persistJobs(){ saveJSON("plotterflow.jobs",getJobs()); localStorage.setItem("plotterflow.jobLoops",$("#jobLoops").value); localStorage.setItem("plotterflow.autoReloadBetweenJobs",autoReloadBetweenJobs()?"1":"0"); renderAutoReloadMarkers(); }
 function renderJobs(){ const saved=loadJSON("plotterflow.jobs",[]); $("#jobList").innerHTML=""; if(Array.isArray(saved)) saved.forEach(addJob); renderAutoReloadMarkers(); refreshJobSetLibrary(); }
 function clearAutoReloadMarkers(){ $$(".job-reload-marker").forEach(x=>x.remove()); }
 function renderAutoReloadMarkers(){
   clearAutoReloadMarkers();
-  if(!autoReloadBetweenJobs())return;
+  if(!autoReloadBetweenJobs()||!reloadAvailable())return;
   const rows=$$(".job-row");
   rows.forEach((row,index)=>{
     const marker=document.createElement("div");
@@ -2822,11 +2831,11 @@ function deleteJobSet(){
 }
 async function runJobs() {
   if(!state.writer)return toast("先にSerial接続してください"); if(state.sdManagementActive)return toast("SDカード管理を終了してからジョブを実行してください"); if(state.sending)return toast("Serial送信中です");
-  const jobs=getJobs().filter(j=>j.gcodeId), loops=Math.max(1,+$("#jobLoops").value||1); if(!jobs.length)return toast("実行するジョブを追加してください");
+  const jobs=getJobs().filter(j=>j.gcodeId&&(j.gcodeId!=="__reload__"||reloadAvailable())), loops=Math.max(1,+$("#jobLoops").value||1); if(!jobs.length)return toast("実行するジョブを追加してください");
   clearOkWaiters("ジョブ開始");
   state.sending=true; state.stopped=false; state.jobStopped=false; state.paused=false;
   const resumePolling=!!state.statusPollTimer; if(resumePolling)stopStatusPolling();
-  const useAutoReload=autoReloadBetweenJobs();
+  const useAutoReload=autoReloadBetweenJobs()&&reloadAvailable();
   let total=loops*jobs.reduce((n,j)=>n+j.count,0), done=0;
   try{
     for (const command of sts3215SetupLines()) await sendLineAndWait(command, false);

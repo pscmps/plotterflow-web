@@ -351,7 +351,7 @@
     <section id="tab-jobs" class="panel">
       <article class="card">
         <div class="card-title"><h2>ジョブリスト</h2><button id="addJob" class="primary">ジョブ追加</button></div>
-        <label class="check"><input id="autoReloadBetweenJobs" type="checkbox">ジョブ間と最後にリロードを自動挿入</label>
+        <label class="check"><input id="autoReloadBetweenJobs" type="checkbox">ジョブ間と最後にリロードを自動挿入</label><p id="jobReloadNote" class="muted" hidden>この機種にはリロード動作（用紙送り）がないため、ジョブに入れても飛ばします。</p>
         <div id="jobList" class="job-list"></div>
         <div class="inline job-footer"><label>全体ループ回数<input id="jobLoops" type="number" min="1" value="1"></label><button id="runJobs" class="primary">実行</button><button id="stopJobs" class="danger">停止</button></div>
         <div class="progress-row"><progress id="jobProgress" value="0" max="1"></progress><span id="jobProgressText">待機中</span></div>
@@ -594,7 +594,7 @@
   <script src="rtheta-arm.js?v=20261117-1"></script>
   <script src="work-area.js?v=20261217-1"></script>
   <script src="rtheta-teach.js?v=20261130-3"></script>
-  <script src="app.js?v=20261220-1"></script>
+  <script src="app.js?v=20261220-2"></script>
   <script src="vendor/opentypejs/opentype.min.js"></script>
   <script src="drawing.js?v=20261219-1"></script>
   <script>

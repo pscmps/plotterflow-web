@@ -109,13 +109,34 @@ const penKey=await evaluate(`new Promise(async resolve => {
   const whenOff=window.__serialWrites.length;
   setKeyboardJogEnabled(true);press();await wait(30);press();await wait(30);press({repeat:true});
   window.state.sending=true;press();window.state.sending=false;await wait(30);
-  const writes=[...window.__serialWrites],expected=[window.state.settings.penDownCommand+'\\n',window.state.settings.penUpCommand+'\\n'];
+  const writes=window.__serialWrites.filter(line=>line!=='?'),expected=[window.state.settings.penDownCommand+'\\n',window.state.settings.penUpCommand+'\\n'];
   setKeyboardJogEnabled(false);
   document.querySelector('#jogFullToggle').click();const full=document.querySelector('#jogSection').getBoundingClientRect().width===document.documentElement.clientWidth;
   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   resolve({whenOff,writes,expected,full,closed:!document.querySelector('.jog-full')});
 })`);
 if(penKey.whenOff!==0||JSON.stringify(penKey.writes)!==JSON.stringify(penKey.expected)||!penKey.full||!penKey.closed)throw new Error(`pen key / full JOG mismatch: ${JSON.stringify(penKey)}`);
+const jobReload=await evaluate(`(async () => {
+  const run=async (profile,jobs)=>{
+    applyControllerProfile(profile);
+    window.__jobWrites=[];
+    window.state.writer={write:async bytes=>{const text=new TextDecoder().decode(bytes);window.__jobWrites.push(text.trim());if(text.endsWith('\\n'))setTimeout(()=>handleSerialLine(/Y-7/.test(text)?'error:soft_limit':'ok'),0);}};
+    document.querySelector('#jobList').innerHTML='';jobs.forEach(addJob);
+    document.querySelector('#autoReloadBetweenJobs').checked=true;document.querySelector('#jobLoops').value=2;
+    renderAutoReloadMarkers();
+    await runJobs();
+    return {writes:window.__jobWrites.filter(line=>line!=='?'),text:document.querySelector('#jobProgressText').textContent,disabled:document.querySelector('#autoReloadBetweenJobs').disabled,note:!document.querySelector('#jobReloadNote').hidden,markers:document.querySelectorAll('.job-reload-marker').length};
+  };
+  window.state.library.push({id:'smoke-job',name:'smoke.gcode',gcode:'G90\\nG1 X10 Y10 F1500'});
+  const jobs=[{gcodeId:'smoke-job',count:2},{gcodeId:'__reload__',count:1}];
+  const helical=await run('rp2350-geek-xl330-helical',jobs);
+  const grbl=await run('grbl-fluidnc',jobs);
+  window.state.library=window.state.library.filter(x=>x.id!=='smoke-job');window.state.writer=null;
+  document.querySelector('#jobList').innerHTML='';document.querySelector('#autoReloadBetweenJobs').checked=false;document.querySelector('#jobLoops').value=1;
+  return {helical,grbl};
+})()`);
+if(jobReload.helical.text!=='完了'||jobReload.helical.writes.join()!==Array(4).fill('G90,G1 X10 Y10 F1500').join()||!jobReload.helical.disabled||!jobReload.helical.note||jobReload.helical.markers)throw new Error(`job reload not skipped: ${JSON.stringify(jobReload.helical)}`);
+if(!jobReload.grbl.writes.includes('G1 Y-7 F500')||jobReload.grbl.disabled||jobReload.grbl.note||!jobReload.grbl.markers)throw new Error(`job reload lost on other profiles: ${JSON.stringify(jobReload.grbl)}`);
 const sdUpload=await evaluate(`(async () => {
   applyControllerProfile('m5stack-drv8835-planar');
   window.state.settings.serialDestination='sd';
